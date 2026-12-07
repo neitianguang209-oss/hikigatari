@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- ひきがたり: くすんだからし色の地に、生成りのアコースティックギターをひとつ -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#dcc08a"/><stop offset="1" stop-color="#a9874a"/></linearGradient>
+    <linearGradient id="body" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fffaf0"/><stop offset="1" stop-color="#f0e2c9"/></linearGradient>
+    <filter id="sh" x="-30%" y="-30%" width="160%" height="170%"><feGaussianBlur in="SourceAlpha" stdDeviation="22"/><feOffset dy="22"/><feComponentTransfer><feFuncA type="linear" slope=".24"/></feComponentTransfer><feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <g transform="translate(505,600) rotate(35) scale(.82)" filter="url(#sh)">
+    <rect x="-34" y="-470" width="68" height="420" rx="14" fill="#6e4a38"/>
+    <path d="M-52 -560 H52 L44 -455 H-44 Z" fill="#5a3b2c"/>
+    <g fill="#e8c98f"><circle cx="-62" cy="-530" r="13"/><circle cx="-62" cy="-490" r="13"/><circle cx="62" cy="-530" r="13"/><circle cx="62" cy="-490" r="13"/></g>
+    <path d="M0 -190 C-110 -190 -150 -120 -140 -50 C-132 0 -175 30 -185 100 C-200 220 -100 300 0 300 C100 300 200 220 185 100 C175 30 132 0 140 -50 C150 -120 110 -190 0 -190 Z" fill="url(#body)"/>
+    <circle cx="0" cy="10" r="58" fill="#5a3b2c"/>
+    <rect x="-70" y="170" width="140" height="30" rx="12" fill="#6e4a38"/>
+    <g stroke="#e9dcc6" stroke-width="5"><path d="M-18 -455V185"/><path d="M-6 -455V185"/><path d="M6 -455V185"/><path d="M18 -455V185"/></g>
+  </g>
+</svg>
