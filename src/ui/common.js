@@ -54,15 +54,16 @@ export function Sheet({ open, onClose, title, heading = null, children, wide = f
 
 const toastSubs = new Set();
 // action: { label, onClick } を渡すと「元に戻す」などのボタンが付く(そのぶん長めに出す)
-export function toast(text, { kind = 'info', ms, action = null } = {}) {
-  toastSubs.forEach((f) => f({ text, kind, id: Date.now() + Math.random(), ms: ms || (action ? 6000 : 2600), action }));
+// tag: 同じ tag の一言は積み重ねず、新しいものに置きかえる(続けて押すボタンの「いまの値」など)
+export function toast(text, { kind = 'info', ms, action = null, tag = null } = {}) {
+  toastSubs.forEach((f) => f({ text, kind, id: Date.now() + Math.random(), ms: ms || (action ? 6000 : 2600), action, tag }));
 }
 
 export function ToastHost() {
   const [items, setItems] = useState([]);
   useEffect(() => {
     const f = (t) => {
-      setItems((xs) => [...xs.slice(-2), t]);
+      setItems((xs) => [...xs.filter((x) => !t.tag || x.tag !== t.tag).slice(-2), t]);
       setTimeout(() => setItems((xs) => xs.filter((x) => x.id !== t.id)), t.ms);
     };
     toastSubs.add(f);

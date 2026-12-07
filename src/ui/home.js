@@ -1,7 +1,7 @@
 // ホーム(お気に入り・最近ひらいた曲)と検索
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import htm from 'htm';
-import { Icon, StarIcon, Logo } from './icons.js';
+import { Icon, StarIcon, Logo, PlayIcon } from './icons.js';
 import { Artwork, Spinner, Empty, Segmented, toast } from './common.js';
 import { lib, useLibrary, useSyncState } from '../lib/store.js';
 import { api, apiRetry, lookupAppleMusic } from '../lib/api.js';
@@ -12,6 +12,7 @@ import { TunerSheet, prepareTuner } from './tuner.js';
 import { checkWatched } from '../lib/watch.js';
 import { fillKeys, listKey } from '../music/songkey.js';
 import { englishNamesFor, toEnglishQuery } from '../lib/readings.js';
+import { setQueue } from '../lib/queue.js';
 
 const earLink = (g) =>
   `/ear?title=${encodeURIComponent(baseTitle(g.title || ''))}&artist=${encodeURIComponent(g.artist || '')}${g.appleId ? `&appleId=${g.appleId}` : ''}`;
@@ -130,10 +131,20 @@ function SongRow({ song, onOpen, showKey = false, twin = false }) {
   </li>`;
 }
 
-function SearchBox({ initial = '', autoFocus = false, onSubmit }) {
-  const [q, setQ] = useState(initial);
+// 曲を開く(どの並びから開いたかを覚えて、曲の画面の最後に「次の曲」を出す)
+function openIn(song, list, label) {
+  setQueue(list.map((s) => s.id), label);
+  go('/song/' + song.id);
+}
+
+function SearchBox({ initial = '', autoFocus = false, onSubmit, onType = null }) {
+  const [q, setQRaw] = useState(initial);
+  const setQ = (v) => {
+    setQRaw(v);
+    onType?.(v);
+  };
   const ref = useRef(null);
-  useEffect(() => setQ(initial), [initial]);
+  useEffect(() => setQRaw(initial), [initial]);
   useEffect(() => {
     if (autoFocus) ref.current?.focus();
   }, []);
@@ -183,6 +194,22 @@ export function Home() {
   );
   const [recentQ, setRecentQ] = useState(loadRecentQueries);
   const [tuner, setTuner] = useState(false);
+  // 検索欄に打っている言葉。保存している曲からすぐ出す(通信を待たない・オフラインでも)
+  const [typing, setTyping] = useState('');
+  const typed = useMemo(() => {
+    const words = typing.trim().split(/\s+/).filter((w) => norm(w));
+    if (!words.length) return [];
+    return songs
+      .filter((s) => s.sheet || s.fav)
+      .filter((s) => words.every((w) => matchSong(s, w)))
+      .sort((a, b) => (b.fav ? 1 : 0) - (a.fav ? 1 : 0) || (b.openedAt || 0) - (a.openedAt || 0))
+      .slice(0, 6);
+  }, [typing, songs]);
+  // 前に開いていた曲(半日以内)。いちばん上からワンタップで戻れるように
+  const last = useMemo(() => {
+    const s = songs.filter((x) => x.openedAt && x.sheet).sort((a, b) => b.openedAt - a.openedAt)[0];
+    return s && Date.now() - s.openedAt < 12 * 3600e3 ? s : null;
+  }, [songs]);
   // 耳コピの下書きしか無い曲に、サイトの譜面が出ていないか調べる
   useEffect(() => {
     checkWatched();
@@ -220,8 +247,25 @@ export function Home() {
     </header>
     <${TunerSheet} open=${tuner} onClose=${() => setTuner(false)} />
 
-    <${SearchBox} onSubmit=${(q) => go('/search?q=' + encodeURIComponent(q))} />
-    ${recentQ.length
+    <${SearchBox} onSubmit=${(q) => go('/search?q=' + encodeURIComponent(q))} onType=${setTyping} />
+    ${typing.trim()
+      ? html`<section className="type-hits" aria-label="保存している曲から">
+          ${typed.length
+            ? html`<ul className="song-list">${typed.map((s) => html`<${SongRow} key=${s.id} song=${s} twin=${isTwin(s)} onOpen=${() => openIn(s, typed, `「${typing.trim()}」`)} />`)}</ul>`
+            : html`<p className="muted small type-none">保存している曲には「${typing.trim()}」はありません</p>`}
+          <button className="type-web" onClick=${() => go('/search?q=' + encodeURIComponent(typing.trim()))}>
+            <${Icon} name="search" size=${17} /><span>「<b>${typing.trim()}</b>」をネットの譜面から探す</span><${Icon} name="chevron" size=${16} />
+          </button>
+        </section>`
+      : null}
+    ${!typing.trim() && last
+      ? html`<button className="resume-card" onClick=${() => openIn(last, [last, ...favs.filter((s) => s.id !== last.id)], 'お気に入り')}>
+          <${Artwork} song=${last} size=${44} />
+          <span className="resume-text"><small>つづきから（${formatAgo(last.openedAt)}）</small><b>${last.title}</b><span>${last.artist}</span></span>
+          <span className="resume-go" aria-hidden="true"><${PlayIcon} playing=${false} size=${20} /></span>
+        </button>`
+      : null}
+    ${recentQ.length && !typing.trim()
       ? html`<div className="recent-q" role="group" aria-label="最近の検索">
           <span className="recent-q-icon" aria-hidden="true"><${Icon} name="clock" size=${15} /></span>
           <div className="recent-q-list">
@@ -269,7 +313,7 @@ export function Home() {
         : null}
       ${favs.length
         ? shownFavs.length
-          ? html`<ul className="song-list">${shownFavs.map((s) => html`<${SongRow} key=${s.id} song=${s} twin=${isTwin(s)} onOpen=${() => go('/song/' + s.id)} />`)}</ul>`
+          ? html`<ul className="song-list">${shownFavs.map((s) => html`<${SongRow} key=${s.id} song=${s} twin=${isTwin(s)} onOpen=${() => openIn(s, shownFavs, 'お気に入り')} />`)}</ul>`
           : html`<p className="muted small">「${filter}」に合うお気に入りはありません</p>`
         : html`<${Empty} icon="music" title="まだお気に入りはありません">
             曲を開いて右上の ☆ を押すと、ここに並びます。<br />よく弾く曲・練習中の曲を入れておきましょう。
@@ -279,7 +323,7 @@ export function Home() {
     ${recent.length
       ? html`<section className="home-section">
           <div className="section-head"><h2><${Icon} name="clock" size=${17} className="icon-muted" /> 最近ひらいた曲</h2></div>
-          <ul className="song-list">${recent.map((s) => html`<${SongRow} key=${s.id} song=${s} twin=${isTwin(s)} onOpen=${() => go('/song/' + s.id)} />`)}</ul>
+          <ul className="song-list">${recent.map((s) => html`<${SongRow} key=${s.id} song=${s} twin=${isTwin(s)} onOpen=${() => openIn(s, recent, '最近ひらいた曲')} />`)}</ul>
         </section>`
       : null}
 
@@ -289,7 +333,7 @@ export function Home() {
           <div className="key-filter" role="group" aria-label="原曲キーで絞り込む">
             ${keys.map(([k, n]) => html`<button key=${k} className=${cx('chip chip-sm', keyPick === k && 'is-on')} aria-pressed=${keyPick === k} onClick=${() => setKeyPick(keyPick === k ? '' : k)}>${k}<span className="key-count">${n}</span></button>`)}
           </div>
-          ${inKey.length ? html`<ul className="song-list">${inKey.map((s) => html`<${SongRow} key=${s.id} song=${s} twin=${isTwin(s)} showKey=${true} onOpen=${() => go('/song/' + s.id)} />`)}</ul>` : null}
+          ${inKey.length ? html`<ul className="song-list">${inKey.map((s) => html`<${SongRow} key=${s.id} song=${s} twin=${isTwin(s)} showKey=${true} onOpen=${() => openIn(s, inKey, `キー ${keyPick} の曲`)} />`)}</ul>` : null}
         </section>`
       : null}
 
@@ -395,7 +439,7 @@ export function Search({ q }) {
     ${local.length
       ? html`<section className="home-section">
           <div className="section-head"><h2>保存している曲</h2></div>
-          <ul className="song-list">${local.map((s) => html`<${SongRow} key=${s.id} song=${s} twin=${twins.has(norm(baseTitle(s.title)))} onOpen=${() => go('/song/' + s.id)} />`)}</ul>
+          <ul className="song-list">${local.map((s) => html`<${SongRow} key=${s.id} song=${s} twin=${twins.has(norm(baseTitle(s.title)))} onOpen=${() => openIn(s, local, `「${q}」`)} />`)}</ul>
         </section>`
       : null}
 

@@ -23,7 +23,8 @@ import { parseChord, chordName, pretty, keyName, shiftKey, keyPrefersFlat, solfe
 import { rankCapos, shapeName, easyName, guitarVoicings, standardVoicing, planVoicings, voicingDifficulty, difficultyLabel, fingerSteps, pressTips, nearChords } from '../music/guitar.js';
 import { pianoVoicing, spelledNamer } from '../music/piano.js';
 import { detectModulation } from '../music/modulation.js';
-import { lib, useSong, media, local } from '../lib/store.js';
+import { lib, useSong, useLibrary, media, local } from '../lib/store.js';
+import { neighbors } from '../lib/queue.js';
 import { api } from '../lib/api.js';
 import { usePrefs, getPrefs, setPrefs } from '../lib/prefs.js';
 import { go, back } from '../lib/router.js';
@@ -845,6 +846,53 @@ function SongReady({ song, reload }) {
     scroll.measure();
   }, [instrument, inline, fontScale, capo, easy, transpose]);
 
+  // 2本指で広げる・つまむ = 文字の大きさ(この曲だけ。メニューを開かずに)。
+  // 指を動かしている間は画面の文字だけを変え、離したときに覚える。ブラウザ自体の拡大は止める
+  const fsRef = useRef(fontScale);
+  fsRef.current = fontScale;
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const inner = el.querySelector('.sheet-inner');
+    let p = null;
+    const dist = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+    const onStart = (e) => {
+      if (e.touches.length !== 2) return;
+      p = { d: dist(e.touches), fs: fsRef.current, now: fsRef.current };
+    };
+    const onMove = (e) => {
+      if (!p || e.touches.length !== 2) return;
+      e.preventDefault();
+      const v = Math.max(0.7, Math.min(1.8, Math.round((p.fs * dist(e.touches)) / p.d / 0.05) * 0.05));
+      if (Math.abs(v - p.now) < 0.001) return;
+      p.now = v;
+      inner?.style.setProperty('--fs', v);
+      toast(`文字の大きさ ${Math.round(v * 100)}%`, { ms: 1000, tag: 'fs' });
+    };
+    const onEnd = (e) => {
+      if (!p || e.touches.length >= 2) return;
+      const v = +p.now.toFixed(2);
+      const was = p.fs;
+      p = null;
+      if (Math.abs(v - was) > 0.001) setSt({ fontScale: Math.abs(v - (getPrefs().fontScale || 1)) < 0.001 ? null : v });
+    };
+    const stopZoom = (e) => e.preventDefault(); // iPhone の Safari のページ拡大
+    el.addEventListener('touchstart', onStart, { passive: true });
+    el.addEventListener('touchmove', onMove, { passive: false });
+    el.addEventListener('touchend', onEnd);
+    el.addEventListener('touchcancel', onEnd);
+    el.addEventListener('gesturestart', stopZoom);
+    el.addEventListener('gesturechange', stopZoom);
+    return () => {
+      el.removeEventListener('touchstart', onStart);
+      el.removeEventListener('touchmove', onMove);
+      el.removeEventListener('touchend', onEnd);
+      el.removeEventListener('touchcancel', onEnd);
+      el.removeEventListener('gesturestart', stopZoom);
+      el.removeEventListener('gesturechange', stopZoom);
+    };
+  }, []);
+
   // 区間リピートの区間選び: null → { step: 'from' } → { step: 'to', from }
   const [loopSel, setLoopSel] = useState(null);
   const onChord = useCallback((token, line) => setChordTap({ token, line }), []);
@@ -1023,6 +1071,14 @@ function SongReady({ song, reload }) {
   const userPicks = prefs.voicingPick || {};
   const picks = useMemo(() => ({ ...Object.fromEntries(autoFrets), ...userPicks }), [autoFrets, userPicks]);
 
+  // 上の段のキーの −/＋: パネルを開かずに半音ずつ。変えたキーを一言で知らせる
+  const stepKey = (d) => {
+    const v = Math.max(-6, Math.min(6, transpose + d));
+    if (v === transpose) return;
+    setSt({ transpose: v });
+    toast(`キー ${v === 0 ? '原曲' : signed(v)}（${keyName(origKey, v)}）`, { ms: 1400, tag: 'key' });
+  };
+
   const easyToggled = useRef(false);
   const toggleEasy = () => {
     easyToggled.current = true;
@@ -1057,35 +1113,35 @@ function SongReady({ song, reload }) {
   const capoLabel = instrument === 'guitar' ? (capo === 0 ? 'カポなし' : `カポ ${capo}`) : null;
   const flatForShape = keyPrefersFlat(shapeKey);
 
-  return html`<div className=${cx('song', 'is-' + instrument, inline && 'has-inline', !prefs.showCurrent && 'no-current')}>
+  return html`<div className=${cx('song', 'is-' + instrument, inline && 'has-inline', !prefs.showCurrent && 'no-current', scroll.playing && 'is-playing')}>
     <${TopBar} song=${song} onMore=${() => setPanel('more')} onApple=${onApple} onMusic=${onMusic} musicOn=${music.on} />
     <div className="song-controls" role="toolbar" aria-label="表示の設定">
-      <${Segmented}
-        label="楽器"
-        value=${instrument}
-        onChange=${(v) => setSt({ instrument: v })}
-        options=${[
-          { value: 'guitar', label: 'ギター', icon: html`<${GuitarIcon} />` },
-          { value: 'piano', label: 'ピアノ', icon: html`<${PianoIcon} />` },
-        ]}
-      />
-      ${instrument === 'guitar'
-        ? html`<button className="chip" onClick=${() => setPanel('capo')} aria-label="弾き方とカポ">
-            ${capoLabel}${typeof st.capo !== 'number' ? html`<small>自動</small>` : null}
-          </button>`
-        : null}
-      <button className=${cx('chip', inline && 'is-on')} aria-pressed=${inline} onClick=${() => setSt({ [inlineKey]: !inline })}>図</button>
-      <button className=${cx('chip', strumOpen && 'is-on')} aria-pressed=${strumOpen} onClick=${() => setStrumOpen(!strumOpen)} aria-label="弾き方（ストローク・アルペジオ）の見本">弾き方</button>
-      <button className=${cx('chip', transpose !== 0 && 'is-on')} onClick=${() => setPanel('key')}>
-        <span className="lbl-long">キー ${transpose === 0 ? '原曲' : signed(transpose)}</span>
-        <span className="lbl-short">${transpose === 0 ? 'キー' : `キー ${signed(transpose)}`}</span>
+      <button
+        className="chip inst-btn"
+        onClick=${() => {
+          const v = instrument === 'guitar' ? 'piano' : 'guitar';
+          setSt({ instrument: v });
+          toast(v === 'guitar' ? 'ギターの譜面にしました' : 'ピアノの譜面にしました', { ms: 1400 });
+        }}
+        aria-label=${instrument === 'guitar' ? '楽器: ギター（押すとピアノ）' : '楽器: ピアノ（押すとギター）'}
+        title="ギター / ピアノを切り替える"
+      >
+        ${instrument === 'guitar' ? html`<${GuitarIcon} />` : html`<${PianoIcon} />`}<span className="lbl-long">${instrument === 'guitar' ? 'ギター' : 'ピアノ'}</span>
       </button>
       ${instrument === 'guitar'
-        ? html`<button className=${cx('chip mode-chip', easy && 'is-on')} aria-pressed=${easy} onClick=${toggleEasy} aria-label=${easy ? '押さえ方: かんたん（押すと U-FRET と同じ形）' : '押さえ方: U-FRET と同じ形（押すとかんたん）'}>
-            <span className="lbl-long">${easy ? 'かんたん' : 'U-FRETの形'}</span>
-            <span className="lbl-short">${easy ? '簡単' : '教本'}</span>
+        ? html`<button className=${cx('chip', easy && 'is-on')} onClick=${() => setPanel('capo')} aria-label=${`弾き方とカポ（いま ${capoLabel}${easy ? '・かんたんモード' : ''}）`}>
+            ${capoLabel}${easy ? html`<small>簡単</small>` : typeof st.capo !== 'number' ? html`<small className="lbl-long">自動</small>` : null}
           </button>`
         : null}
+      <span className=${cx('key-step', transpose !== 0 && 'is-on')} role="group" aria-label="キー">
+        <button onClick=${() => stepKey(-1)} disabled=${transpose <= -6} aria-label="キーを半音下げる"><${Icon} name="minus" size=${15} stroke=${2.4} /></button>
+        <button className="key-step-now" onClick=${() => setPanel('key')} aria-label="キーの設定（原曲を聴く・原曲キーを直す）">
+          <small>キー</small><b>${transpose === 0 ? '原曲' : signed(transpose)}</b>
+        </button>
+        <button onClick=${() => stepKey(1)} disabled=${transpose >= 6} aria-label="キーを半音上げる"><${Icon} name="plus" size=${15} stroke=${2.4} /></button>
+      </span>
+      <button className=${cx('chip', inline && 'is-on')} aria-pressed=${inline} onClick=${() => setSt({ [inlineKey]: !inline })} aria-label="歌詞の上の図">図</button>
+      <button className=${cx('chip', strumOpen && 'is-on')} aria-pressed=${strumOpen} onClick=${() => setStrumOpen(!strumOpen)} aria-label="弾き方（ストローク・アルペジオ）の見本">弾き方</button>
     </div>
 
     <div className="song-body">
@@ -1149,6 +1205,7 @@ function SongReady({ song, reload }) {
             picks=${picks}
             chordJump=${prefs.tapToStart !== false}
           />
+          <${SongNav} id=${song.id} />
         </div>
       </main>
       <aside className="strip-side" aria-label="この曲のコード">
@@ -1564,6 +1621,28 @@ function ModMark({ mark, instrument, onToggle }) {
     </div>
     ${body ? html`<div className="mod-mark-body">${body}</div>` : null}
   </div>`;
+}
+
+// 譜面のいちばん下: 開いた並び(お気に入りなど)の次の曲・前の曲。ホームへ戻らずに続けて弾ける
+function SongNav({ id }) {
+  useLibrary();
+  const nb = neighbors(id);
+  if (!nb) return null;
+  const prev = nb.prev && lib.get(nb.prev);
+  const next = nb.next && lib.get(nb.next);
+  if ((!prev || prev.deleted) && (!next || next.deleted)) return null;
+  const open = (s) => go('/song/' + s.id, { replace: true });
+  return html`<nav className="song-nav" aria-label="次の曲">
+    ${next && !next.deleted
+      ? html`<button className="song-nav-next" onClick=${() => open(next)}>
+          <small>次の曲（${nb.label ? nb.label + ' ' : ''}${nb.pos + 1}/${nb.total}）</small>
+          <span className="song-nav-row"><${Artwork} song=${next} size=${40} /><span className="song-nav-t"><b>${next.title}</b><span>${next.artist}</span></span><${Icon} name="chevron" /></span>
+        </button>`
+      : null}
+    ${prev && !prev.deleted
+      ? html`<button className="song-nav-prev" onClick=${() => open(prev)}><${Icon} name="back" size=${16} /> 前の曲: ${prev.title}</button>`
+      : null}
+  </nav>`;
 }
 
 // 編集画面のプレビュー用(コード名はそのまま)

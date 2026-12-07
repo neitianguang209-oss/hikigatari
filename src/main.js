@@ -44,6 +44,14 @@ function App() {
     sw.addEventListener('controllerchange', onChange);
     return () => sw.removeEventListener('controllerchange', onChange);
   }, []);
+  // 新しい版は、演奏や入力のじゃまにならないとき(ホーム・検索・設定にいて、アプリに戻ってきた瞬間)に自動で入れ替える
+  useEffect(() => {
+    if (!updated) return;
+    const calm = () => ['/', '', '/search', '/settings'].includes(route.path);
+    const onVis = () => document.visibilityState === 'visible' && calm() && location.reload();
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
+  }, [updated, route.path]);
 
   useEffect(() => {
     applyTheme();
@@ -77,7 +85,7 @@ function App() {
   if (path === '/' || path === '') page = html`<${Home} />`;
   else if (path === '/search') page = html`<${Search} q=${params.q || ''} />`;
   else if (path === '/artist') page = html`<${ArtistPage} key=${params.name || ''} params=${params} />`;
-  else if ((m = path.match(/^\/song\/(.+)$/))) page = html`<${SongPage} id=${decodeURIComponent(m[1])} />`;
+  else if ((m = path.match(/^\/song\/(.+)$/))) page = html`<${SongPage} key=${m[1]} id=${decodeURIComponent(m[1])} />`;
   else if (path === '/add') page = html`<${Editor} params=${params} />`;
   else if ((m = path.match(/^\/edit\/(.+)$/))) page = html`<${Editor} key=${m[1]} id=${decodeURIComponent(m[1])} />`;
   else if (path === '/settings') page = html`<${Settings} />`;

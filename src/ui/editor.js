@@ -1,5 +1,5 @@
 // 譜面の追加・編集(貼り付けにも対応)
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import htm from 'htm';
 import { Icon } from './icons.js';
 import { Segmented, toast } from './common.js';
@@ -18,18 +18,102 @@ const SAMPLE = `[C]あの日[G]見た[Am]空の[Em]色を
 C       G        Am
 コードの行の下に歌詞の行を書いてもOK`;
 
+// 書きかけの控え(この端末だけ)。保存しないで画面を離れても、次に開いたときに戻せるように
+const draftKey = (id) => 'hk.draft:' + (id || 'new');
+function loadDraft(id) {
+  try {
+    return JSON.parse(localStorage.getItem(draftKey(id)) || 'null');
+  } catch {
+    return null;
+  }
+}
+function saveDraft(id, d) {
+  try {
+    if (d) localStorage.setItem(draftKey(id), JSON.stringify(d));
+    else localStorage.removeItem(draftKey(id));
+  } catch {}
+}
+
+// キーの中でよく使うコード(I ii iii IV V vi と V7)。短調は i iv v VI VII と V7
+const NAMES = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
+const PC = { C: 0, 'C#': 1, Db: 1, D: 2, 'D#': 3, Eb: 3, E: 4, F: 5, 'F#': 6, Gb: 6, G: 7, 'G#': 8, Ab: 8, A: 9, 'A#': 10, Bb: 10, B: 11 };
+function diatonic(key) {
+  const m = /^([A-G][#b]?)(m?)$/.exec(key || 'C');
+  if (!m) return [];
+  const r = PC[m[1]];
+  const n = (k) => NAMES[(r + k) % 12];
+  return m[2]
+    ? [n(0) + 'm', n(5) + 'm', n(7) + 'm', n(8), n(10), n(3), n(7) + '7']
+    : [n(0), n(2) + 'm', n(4) + 'm', n(5), n(7), n(9) + 'm', n(7) + '7'];
+}
+
 export function Editor({ id, params = {} }) {
   const existing = id ? lib.get(id) : null;
-  const [title, setTitle] = useState(existing?.title || params.title || '');
-  const [artist, setArtist] = useState(existing?.artist || params.artist || '');
-  const [keyText, setKeyText] = useState(existing?.sheet?.keyAuto ? '' : existing?.sheet?.key || ''); // 自動で入れたキーは欄に出さない
-  const [bpm, setBpm] = useState(existing?.sheet?.bpm ? String(existing.sheet.bpm) : '');
-  const [text, setText] = useState(existing?.sheet?.text || '');
+  // 書きかけが残っていれば、そこから(保存した譜面より新しいときだけ)
+  const draft = useMemo(() => {
+    const d = loadDraft(id);
+    return d && (!existing || (d.at || 0) > (existing.updatedAt || 0)) ? d : null;
+  }, []);
+  const [title, setTitle] = useState(draft?.title ?? (existing?.title || params.title || ''));
+  const [artist, setArtist] = useState(draft?.artist ?? (existing?.artist || params.artist || ''));
+  const [keyText, setKeyText] = useState(draft?.keyText ?? (existing?.sheet?.keyAuto ? '' : existing?.sheet?.key || '')); // 自動で入れたキーは欄に出さない
+  const [bpm, setBpm] = useState(draft?.bpm ?? (existing?.sheet?.bpm ? String(existing.sheet.bpm) : ''));
+  const [text, setText] = useState(draft?.text ?? (existing?.sheet?.text || ''));
   const [view, setView] = useState('edit');
+  const taRef = useRef(null);
+  const [extra, setExtra] = useState([]); // 自分で足したコード
+
+  useEffect(() => {
+    if (draft) toast('書きかけを戻しました', { action: { label: '捨てる', onClick: () => { saveDraft(id, null); location.reload(); } } });
+  }, []);
+  // 打つたびに控える(少し待ってから)
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    const t = setTimeout(() => saveDraft(id, { title, artist, keyText, bpm, text, at: Date.now() }), 400);
+    return () => clearTimeout(t);
+  }, [title, artist, keyText, bpm, text]);
 
   const normalized = useMemo(() => normalizePasted(text), [text]);
   const parsed = useMemo(() => parseSheet(normalized), [normalized]);
-  const nChords = useMemo(() => chordStats(parsed.lines).order.length, [parsed]);
+  const stats = useMemo(() => chordStats(parsed.lines), [parsed]);
+  const nChords = stats.order.length;
+
+  // コードのボタン: いま使っているコード → キーのよく使うコード → 自分で足したコード
+  const palette = useMemo(() => {
+    const out = [];
+    for (const c of [...stats.order, ...diatonic(keyText || parsed.meta.key || 'C'), ...extra]) if (c && !out.includes(c) && out.length < 18) out.push(c);
+    return out;
+  }, [stats, keyText, parsed.meta.key, extra]);
+
+  // 文字を打っているところに入れる(キーボードを閉じないよう、ボタンは押した瞬間に入れる)
+  const insert = (s, { line = false } = {}) => {
+    const ta = taRef.current;
+    if (!ta) return setText((t) => t + s);
+    const a = ta.selectionStart ?? text.length;
+    const b = ta.selectionEnd ?? a;
+    let ins = s;
+    if (line) {
+      const before = text.slice(0, a);
+      ins = (before && !before.endsWith('\n') ? '\n' : '') + s + '\n';
+    }
+    const next = text.slice(0, a) + ins + text.slice(b);
+    setText(next);
+    requestAnimationFrame(() => {
+      ta.focus();
+      ta.setSelectionRange(a + ins.length, a + ins.length);
+    });
+  };
+  const keep = (e) => e.preventDefault(); // 押してもキーボードを閉じない
+  const addOwn = () => {
+    const v = (prompt('足すコードの名前（例: Fadd9、G/B）') || '').trim().replace(/[\[\]]/g, '');
+    if (!v) return;
+    setExtra((x) => [...x, v]);
+    insert(`[${v}]`);
+  };
 
   const save = async () => {
     if (!title.trim()) return toast('曲名を入れてください', { kind: 'error' });
@@ -66,6 +150,7 @@ export function Editor({ id, params = {} }) {
         });
       }
     }
+    saveDraft(id, null);
     toast('保存しました');
     go('/song/' + targetId, { replace: true });
   };
@@ -97,7 +182,14 @@ export function Editor({ id, params = {} }) {
 
     <div className=${'editor-panes view-' + view}>
       <div className="editor-input">
+        <div className="chord-pad" role="toolbar" aria-label="コードを入れる">
+          ${palette.map((c) => html`<button key=${c} type="button" className="chip chip-sm" onPointerDown=${keep} onClick=${() => insert(`[${c}]`)}>${c}</button>`)}
+          <button type="button" className="chip chip-sm" onPointerDown=${keep} onClick=${addOwn} aria-label="ほかのコードを足す">＋</button>
+          <button type="button" className="chip chip-sm" onPointerDown=${keep} onClick=${() => insert('[|]')} aria-label="小節線">｜</button>
+          ${['Aメロ', 'Bメロ', 'サビ'].map((l) => html`<button key=${l} type="button" className="chip chip-sm" onPointerDown=${keep} onClick=${() => insert(`{c:${l}}`, { line: true })}>${l}</button>`)}
+        </div>
         <textarea
+          ref=${taRef}
           className="sheet-textarea"
           value=${text}
           onInput=${(e) => setText(e.target.value)}

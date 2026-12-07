@@ -42,7 +42,16 @@
     <script>
       if ('serviceWorker' in navigator && location.hostname !== 'localhost') {
         window.addEventListener('load', function () {
-          navigator.serviceWorker.register('sw.js').catch(function () {});
+          navigator.serviceWorker.register('sw.js').then(function (reg) {
+            // 開きっぱなしのアプリでも、戻ってくるたびに新しい版が無いか確かめる(多くて1時間に1回)
+            var last = Date.now();
+            document.addEventListener('visibilitychange', function () {
+              if (document.visibilityState === 'visible' && Date.now() - last > 3600e3) {
+                last = Date.now();
+                reg.update().catch(function () {});
+              }
+            });
+          }).catch(function () {});
         });
       }
     </script>
