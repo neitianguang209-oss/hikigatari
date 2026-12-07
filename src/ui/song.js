@@ -34,6 +34,45 @@ const html = htm.bind(React.createElement);
 
 // ---------------------------------------------------------------- 入口: 譜面の読み込み
 
+// 曲の譜面をサイトから取り込んで、曲に書き込む中身(sheet・sourceUrl)を返す。
+// サイトごとの書き方(カポつきの形・コードの行+歌詞の行・コードの時刻つきデータ)を、ふつうの譜面にそろえる
+export async function fetchSheet(cur, { force = false } = {}) {
+  const r = await api('sheet', { source: cur.source, id: cur.sourceId, title: cur.title, artist: cur.artist, force });
+  const conv = await sheetFromFetched(r, {
+    krc: async () => krcToSynced((await api('lyrics_krc', { title: cur.title, artist: cur.artist || '', durationMs: cur.durationMs || 0 })).lines),
+    krcs: () => krcCandidates({ title: cur.title, artist: cur.artist || '', durationMs: cur.durationMs || 0 }),
+  });
+  const parsed = parseSheet(conv.text);
+  if (!parsed.lines.some((l) => l.segs && l.segs.some((s) => s.c))) throw Object.assign(new Error('譜面にコードが見つかりませんでした'), { status: 404 });
+  return {
+    sheet: { text: conv.text, ...sheetKey(parsed, conv.key), bpm: conv.bpm || parsed.meta.bpm || null, beatsPerBar: parsed.meta.beatsPerBar || 4, fetchedAt: r.fetchedAt || new Date().toISOString() },
+    sourceUrl: r.url || cur.sourceUrl,
+    edited: false,
+  };
+}
+
+// お気に入りなのに譜面をまだ取り込んでいない曲(検索結果の ☆ で入れた曲など)を、裏で1曲ずつ取り込んでおく。
+// 開いたときにすぐ出る・電波の無いところでも弾けるように。失敗した曲は半日あけてもう一度
+let prefetching = false;
+export async function prefetchFavSheets() {
+  if (prefetching || !navigator.onLine) return;
+  prefetching = true;
+  try {
+    for (const s of lib.all()) {
+      if (!s.fav || s.sheet || s.source === 'manual' || s.source === 'ear' || !s.sourceId) continue;
+      if (s.prefetchFailedAt && Date.now() - s.prefetchFailedAt < 12 * 3600e3) continue;
+      try {
+        const patch = await fetchSheet(s);
+        if (!lib.get(s.id)?.sheet) await lib.patch(s.id, patch);
+      } catch {
+        await lib.patch(s.id, { prefetchFailedAt: Date.now() });
+      }
+    }
+  } finally {
+    prefetching = false;
+  }
+}
+
 export function SongPage({ id }) {
   const song = useSong(id);
   const [state, setState] = useState({ loading: false, error: null });
@@ -46,19 +85,7 @@ export function SongPage({ id }) {
       const tag = `${cur.source}:${cur.sourceId}`;
       setState({ loading: true, error: null });
       try {
-        const r = await api('sheet', { source: cur.source, id: cur.sourceId, title: cur.title, artist: cur.artist, force });
-        // サイトごとの書き方(カポつきの形・コードの行+歌詞の行・コードの時刻つきデータ)を、ふつうの譜面にそろえる
-        const conv = await sheetFromFetched(r, {
-          krc: async () => krcToSynced((await api('lyrics_krc', { title: cur.title, artist: cur.artist || '', durationMs: cur.durationMs || 0 })).lines),
-          krcs: () => krcCandidates({ title: cur.title, artist: cur.artist || '', durationMs: cur.durationMs || 0 }),
-        });
-        const parsed = parseSheet(conv.text);
-        if (!parsed.lines.some((l) => l.segs && l.segs.some((s) => s.c))) throw Object.assign(new Error('譜面にコードが見つかりませんでした'), { status: 404 });
-        await lib.patch(id, {
-          sheet: { text: conv.text, ...sheetKey(parsed, conv.key), bpm: conv.bpm || parsed.meta.bpm || null, beatsPerBar: parsed.meta.beatsPerBar || 4, fetchedAt: r.fetchedAt || new Date().toISOString() },
-          sourceUrl: r.url || cur.sourceUrl,
-          edited: false,
-        });
+        await lib.patch(id, await fetchSheet(cur, { force }));
         setState({ loading: false, error: null });
         if (force) toast('譜面を取り直しました');
       } catch (e) {

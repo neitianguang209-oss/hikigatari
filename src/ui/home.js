@@ -13,6 +13,7 @@ import { checkWatched } from '../lib/watch.js';
 import { fillKeys, listKey } from '../music/songkey.js';
 import { englishNamesFor, toEnglishQuery } from '../lib/readings.js';
 import { setQueue } from '../lib/queue.js';
+import { prefetchFavSheets } from './song.js';
 
 const earLink = (g) =>
   `/ear?title=${encodeURIComponent(baseTitle(g.title || ''))}&artist=${encodeURIComponent(g.artist || '')}${g.appleId ? `&appleId=${g.appleId}` : ''}`;
@@ -42,6 +43,12 @@ function rememberQuery(q) {
 // ---------------------------------------------------------------- 検索結果を開く(ライブラリに入れて曲画面へ)
 
 export async function openGroup(g, { replace = false } = {}) {
+  const id = await saveGroup(g);
+  go('/song/' + id, { replace });
+}
+
+// 検索結果をライブラリに入れる(開かない)。返すのは曲の ID
+export async function saveGroup(g) {
   const id = songIdFor(g.title, g.artist);
   const cur = lib.get(id);
   const first = g.sources[0];
@@ -74,7 +81,7 @@ export async function openGroup(g, { replace = false } = {}) {
       createdAt: Date.now(),
     });
   }
-  go('/song/' + id, { replace });
+  return id;
 }
 
 // ---------------------------------------------------------------- 探すときの照らし合わせ
@@ -216,7 +223,10 @@ export function Home() {
   }, []);
   // キーが空欄の曲に推定を入れる(ほかの端末の変更を上書きしないよう、同期の最中は待つ)
   useEffect(() => {
-    if (sync.status === 'idle' && sync.lastSyncedAt) fillKeys().catch(() => {});
+    if (sync.status === 'idle' && sync.lastSyncedAt) {
+      fillKeys().catch(() => {});
+      prefetchFavSheets().catch(() => {});
+    }
   }, [sync.status, sync.lastSyncedAt, songs.length]);
   const twins = useMemo(() => sameTitles(songs), [songs]);
   const isTwin = (s) => twins.has(norm(baseTitle(s.title)));
@@ -448,7 +458,7 @@ export function Search({ q }) {
       ${!state.loading && state.understood ? html`<p className="understood">「<b>${state.understood}</b>」として探しました</p>` : null}
       ${state.loading
         ? html`<div className="search-loading">
-            <${Spinner} label=${state.retry ? `つながりにくいので、もう一度探しています…（${state.retry + 1}回め）` : 'U-FRET・ChordWiki・歌ネットを探しています…'} />
+            <${Spinner} label=${state.retry ? `つながりにくいので、もう一度探しています…（${state.retry + 1}回め）` : 'U-FRET・ChordWiki・歌ネットなど6つのサイトを探しています…'} />
             <ul className="song-list skeleton">${[0, 1, 2, 3].map((i) => html`<li key=${i} className="song-row"><span className="sk-art"></span><span className="sk-lines"><i></i><i></i></span></li>`)}</ul>
           </div>`
         : state.error
@@ -511,19 +521,36 @@ function ArtistHit({ a }) {
 
 function ResultRow({ g, twin }) {
   const saved = lib.get(songIdFor(g.title, g.artist));
+  const fav = !!(saved && !saved.deleted && saved.fav);
   const kinds = [...new Set(g.sources.map((s) => s.source))];
   const versions = g.sources.length;
+  // 開かずにお気に入りへ(あとで弾きたい曲をまとめて入れられる。譜面は開いたときに取り込む)
+  const toggleFav = async () => {
+    const id = songIdFor(g.title, g.artist);
+    if (fav) {
+      await lib.patch(id, { fav: false });
+      toast(`「${baseTitle(g.title)}」をお気に入りから外しました`, { action: { label: '元に戻す', onClick: () => lib.patch(id, { fav: true }) } });
+      return;
+    }
+    await saveGroup(g);
+    await lib.patch(id, { fav: true, favAt: Date.now() });
+    toast(`「${baseTitle(g.title)}」をお気に入りに入れました`, { tag: 'fav' });
+  };
   return html`<li className="song-row">
     <button className="song-row-main" onClick=${() => openGroup(g)}>
       <${Artwork} song=${g} size=${48} />
       <span className="song-row-text">
-        <span className="song-row-title">${g.title}${saved && saved.fav ? html` <span className="fav-mark">★</span>` : null}</span>
+        <span className="song-row-title">${g.title}</span>
         <span className="song-row-sub"><${ArtistName} name=${g.artist} twin=${twin} /></span>
         <span className="src-badges">
           ${kinds.map((k) => html`<span key=${k} className=${'src-badge src-' + k}>${sourceName(k)}</span>`)}
           ${versions > kinds.length ? html`<span className="muted small">${versions}版</span>` : null}
+          ${saved && !saved.deleted && saved.sheet ? html`<span className="saved-tag">保存済み</span>` : null}
         </span>
       </span>
+    </button>
+    <button className=${cx('icon-btn fav-btn', fav && 'is-on')} onClick=${toggleFav} aria-label=${fav ? 'お気に入りから外す' : '開かずにお気に入りに入れる'} aria-pressed=${fav}>
+      <${StarIcon} on=${fav} size=${20} />
     </button>
   </li>`;
 }
