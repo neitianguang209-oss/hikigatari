@@ -7,6 +7,7 @@ import { api, deviceKey } from '../lib/api.js';
 import { resetSyncCursor } from '../lib/store.js';
 import { deviceLabel } from '../lib/util.js';
 const html = htm.bind(React.createElement);
+const SB_PK = 'sb_publishable_-sNQxpwsU7JxhPF9S2vn5A_-CCTqQZL';
 
 export function Welcome({ onDone, initialMode = null }) {
   const [status, setStatus] = useState(null);
@@ -30,6 +31,40 @@ export function Welcome({ onDone, initialMode = null }) {
     deviceKey.set(key);
     await resetSyncCursor();
     onDone();
+  };
+
+  // 全アプリ共通の合言葉で入る(aikotoba.js)。入ったら、その鍵でひきがたりの端末の鍵をもらう
+  // この端末でほかのアプリに合言葉を入れていれば、聞き直さずにつなぐ
+  const join = async (k) => {
+    const r = await fetch('https://gzayrjlhruhvklsidraw.supabase.co/rest/v1/rpc/hikigatari_join', {
+      method: 'POST',
+      headers: { apikey: SB_PK, Authorization: 'Bearer ' + SB_PK, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ p_key: k, p_name: deviceLabel() }),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (r.ok && j.key) return j.key;
+    if (/bad key/.test(j.message || '')) return null;
+    throw new Error('つながりませんでした');
+  };
+  const joinWithPass = async () => {
+    if (!window.Aikotoba) return;
+    let k = window.Aikotoba.get() || await window.Aikotoba.ask({ app: 'ひきがたり' });
+    if (!k) return;
+    setBusy(true);
+    try {
+      let hk = await join(k);
+      if (!hk) {
+        k = await window.Aikotoba.ask({ app: 'ひきがたり', wrong: true });
+        hk = k ? await join(k) : null;
+        if (!hk) return;
+      }
+      await finish(hk);
+      toast('つながりました。お気に入りを読み込んでいます');
+    } catch (e) {
+      toast(e.message, { kind: 'error', ms: 3600 });
+    } finally {
+      setBusy(false);
+    }
   };
 
   const claim = async () => {
@@ -106,6 +141,8 @@ export function Welcome({ onDone, initialMode = null }) {
             : showCode
               ? html`<form className="welcome-box" onSubmit=${pair}>
                   <p><b>この端末をつなぐ</b></p>
+                  <button type="button" className="btn btn-primary btn-block" disabled=${busy} onClick=${joinWithPass}>合言葉で入る</button>
+                  <p className="small muted">どのアプリとも同じ合言葉です。または、下の6桁の数字でもつなげます。</p>
                   <p className="small muted">いつも使っている端末の <b><span className="nw">設定 → 端末と同期 →</span><span className="nw">「つなぐための6桁の数字」</span></b> に出ている数字を入れてください。</p>
                   <input
                     ref=${inputRef}
@@ -118,7 +155,7 @@ export function Welcome({ onDone, initialMode = null }) {
                     placeholder="000000"
                     aria-label="6桁の数字"
                   />
-                  <button className="btn btn-primary btn-block" disabled=${busy || code.length !== 6}>${busy ? 'つないでいます…' : 'つなぐ'}</button>
+                  <button className="btn btn-block" disabled=${busy || code.length !== 6}>${busy ? 'つないでいます…' : '数字でつなぐ'}</button>
                   <button type="button" className="btn btn-ghost btn-block small" onClick=${() => setMode('key')}>バックアップ用キーで復元する</button>
                   ${!status.owned ? html`<button type="button" className="btn btn-ghost btn-block small" onClick=${() => setMode(null)}>戻る</button>` : null}
                 </form>`

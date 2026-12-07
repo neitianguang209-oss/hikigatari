@@ -36,24 +36,20 @@ const PASS_KEY = 'jibun-note:key';
 function getPass() {
   try { return localStorage.getItem(PASS_KEY) || ''; } catch (e) { return ''; }
 }
-function askPass(msg) {
-  const v = (window.prompt(msg || '合言葉を入れてください(家計簿・就活アプリと同じ。合言葉入りのリンクを貼ってもOK)') || '').trim();
-  if (!v) return '';
-  const m = v.match(/[#&]k=([^&\s]+)/);
-  let key = v;
-  if (m) { try { key = decodeURIComponent(m[1]); } catch (e) { key = m[1]; } }
-  try { localStorage.setItem(PASS_KEY, key); } catch (e) { /* 保存できない端末 */ }
-  return key;
+// 合言葉は全アプリ共通の入力画面(aikotoba.js)で入れる。入ったら端末の鍵を返す
+async function askPass(msg) {
+  if (!window.Aikotoba) return '';
+  return (await window.Aikotoba.ask({ wrong: !!msg })) || '';
 }
 // ボタンを押して送るとき用。合言葉が無ければ聞き、ちがえばもう一度だけ聞く
 async function rpcPass(name, body) {
-  let key = getPass() || askPass();
+  let key = getPass() || await askPass();
   if (!key) throw new Error('nokey');
   try {
     return await rpc(name, { p_key: key, ...body });
   } catch (e) {
     if (e.message !== 'bad key') throw e;
-    key = askPass('合言葉がちがうようです。もう一度入れてください');
+    key = await askPass('wrong');
     if (!key) throw new Error('nokey');
     return rpc(name, { p_key: key, ...body });
   }
