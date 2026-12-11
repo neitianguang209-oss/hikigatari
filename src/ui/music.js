@@ -12,7 +12,7 @@ import { Sheet, Segmented, toast } from './common.js';
 import { api } from '../lib/api.js';
 import { YT_FN_URL } from '../config.js';
 import { lib, local } from '../lib/store.js';
-import { getPrefs, setPrefs } from '../lib/prefs.js';
+import { getPrefs, setPrefs, usePrefs } from '../lib/prefs.js';
 import { findLyrics, krcToSynced, krcCandidates } from '../lib/lyrics.js';
 import { mcToSheet } from '../music/mcsheet.js';
 import { alignLines, mcDirect, mcSyncedLines, syncedLines, vocalSpans, mcSpans, tapTime, rankVideos, parseYouTubeId } from '../music/timing.js';
@@ -330,7 +330,12 @@ export function useSongMusic({ song, st, setSt, lines, bpm, totalBeats, scrollAp
   const [cands, setCands] = useState(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState(null);
-  const [mode, setMode] = useState('small'); // 動画の窓: small | big | hidden
+  // 動画の窓: small | big(画面を上下に分ける) | hidden。前に選んだ大きさを覚えておく
+  const [mode, setModeState] = useState(() => (['small', 'big', 'hidden'].includes(getPrefs().ytMode) ? getPrefs().ytMode : 'small'));
+  const setMode = (m) => {
+    setModeState(m);
+    setPrefs({ ytMode: m });
+  };
   const [speed, setSpeedState] = useState(1);
   const [syncing, setSyncing] = useState(false);
   const [tip, setTip] = useState(() => !getPrefs().musicTapSeen);
@@ -678,6 +683,100 @@ export function useSongMusic({ song, st, setSt, lines, bpm, totalBeats, scrollAp
 
 // ---------------------------------------------------------------- 動画の窓と、再生位置のつまみ
 
+// 動画の窓。
+//  small: 小さい窓(指で動かすと、いちばん近い四すみに寄る)
+//  big:   画面を上下に分けて、譜面の上(か下)に動画。境目のつまみを上下に動かすと大きさを変えられる
+//  hidden: しまう(音だけ流す)
+const SPLIT_MIN = 0.18;
+const SPLIT_MAX = 0.72;
+function VideoBox({ yt, video, mode, setMode }) {
+  const [prefs] = usePrefs();
+  const setP = setPrefs;
+  const box = useRef(null);
+  const drag = useRef(null);
+  const [dragging, setDragging] = useState(false);
+  const [live, setLive] = useState(null); // 動かしている最中の位置・高さ
+  const pos = prefs.ytPos === 'bottom' ? 'bottom' : 'top';
+  const split = live?.split ?? prefs.ytSplit ?? 0.36;
+  const corner = prefs.ytCorner || 'tr';
+
+  // 小さい窓を指で動かす
+  const onGrip = (e) => {
+    if (mode !== 'small' || e.button > 0) return;
+    const r = box.current.getBoundingClientRect();
+    drag.current = { kind: 'move', dx: e.clientX - r.left, dy: e.clientY - r.top, w: r.width, h: r.height, x0: e.clientX, y0: e.clientY, moved: false };
+    try {
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    } catch {}
+    setDragging(true);
+  };
+  // 大きいときの境目
+  const onHandle = (e) => {
+    if (e.button > 0) return;
+    const r = box.current.getBoundingClientRect();
+    drag.current = { kind: 'split', y0: e.clientY, h0: r.height };
+    try {
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    } catch {}
+    e.preventDefault();
+    setDragging(true);
+  };
+  const onMove = (e) => {
+    const d = drag.current;
+    if (!d) return;
+    const vh = window.innerHeight || 800;
+    if (d.kind === 'move') {
+      if (Math.abs(e.clientX - d.x0) + Math.abs(e.clientY - d.y0) > 6) d.moved = true;
+      const x = Math.max(4, Math.min(window.innerWidth - d.w - 4, e.clientX - d.dx));
+      const y = Math.max(4, Math.min(vh - d.h - 4, e.clientY - d.dy));
+      d.last = { x, y };
+      setLive(d.last);
+    } else {
+      const dy = e.clientY - d.y0;
+      const h = d.h0 + (pos === 'top' ? dy : -dy);
+      d.last = { split: Math.max(SPLIT_MIN, Math.min(SPLIT_MAX, h / vh)) };
+      setLive(d.last);
+    }
+  };
+  const onUp = () => {
+    const d = drag.current;
+    drag.current = null;
+    setDragging(false);
+    if (!d) return;
+    const live = d.last;
+    if (d.kind === 'move' && live && d.moved) {
+      const cx2 = live.x + d.w / 2;
+      const cy2 = live.y + d.h / 2;
+      const c = (cy2 < window.innerHeight / 2 ? 't' : 'b') + (cx2 < window.innerWidth / 2 ? 'l' : 'r');
+      setP({ ytCorner: c });
+    } else if (d.kind === 'split' && live?.split) setP({ ytSplit: Math.round(live.split * 100) / 100 });
+    setLive(null);
+  };
+  const style = mode === 'big' ? { '--yt-h': `${Math.round(split * 1000) / 10}dvh` } : live?.x != null ? { left: live.x + 'px', top: live.y + 'px', right: 'auto', bottom: 'auto' } : null;
+  const handle = mode === 'big' && video ? html`<div className="yt-split-handle" onPointerDown=${onHandle} onPointerMove=${onMove} onPointerUp=${onUp} onPointerCancel=${onUp} role="separator" aria-label="動画の大きさ（上下に動かす）"><i></i></div>` : null;
+  return html`<div
+    ref=${box}
+    className=${cx('yt-video', 'is-' + mode, !video && 'is-empty', 'at-' + pos, 'corner-' + corner, dragging && 'is-dragging')}
+    style=${style}
+  >
+    ${pos === 'bottom' ? handle : null}
+    <div className="yt-frame" ref=${yt.setHost}></div>
+    ${video
+      ? html`<div className="yt-video-bar">
+          ${mode === 'small'
+            ? html`<span className="yt-grip" onPointerDown=${onGrip} onPointerMove=${onMove} onPointerUp=${onUp} onPointerCancel=${onUp} aria-label="指で動かすと窓の場所を変えられます" title="ドラッグで場所を変える">⠿</span>`
+            : null}
+          <button onClick=${() => setMode(mode === 'big' ? 'small' : 'big')}>${mode === 'big' ? '小さく' : '大きく'}</button>
+          ${mode === 'big'
+            ? html`<button onClick=${() => setP({ ytPos: pos === 'top' ? 'bottom' : 'top' })} aria-label=${pos === 'top' ? '動画を譜面の下へ' : '動画を譜面の上へ'}>${pos === 'top' ? '下へ' : '上へ'}</button>`
+            : null}
+          <button onClick=${() => setMode('hidden')} aria-label="動画をしまう（音だけ）">しまう</button>
+        </div>`
+      : null}
+    ${pos === 'top' ? handle : null}
+  </div>`;
+}
+
 export function MusicDock({ yt, player, mine, onOk, semis, video, mode, setMode, speed, setSpeed, status, onSync, onSyncEnd, onPanel, onPickOwn, onRetryOwn, onKey }) {
   const [time, setTime] = useState({ t: 0, d: 0 });
   useEffect(() => {
@@ -701,17 +800,7 @@ export function MusicDock({ yt, player, mine, onOk, semis, video, mode, setMode,
               ? html`<button className="btn btn-sm btn-primary" onClick=${onRetryOwn}>もう一度</button>`
               : null;
   return html`<${React.Fragment}>
-    ${mine
-      ? null
-      : html`<div className=${cx('yt-video', 'is-' + mode, !video && 'is-empty')}>
-          <div className="yt-frame" ref=${yt.setHost}></div>
-          ${video
-            ? html`<div className="yt-video-bar">
-                <button onClick=${() => setMode(mode === 'big' ? 'small' : 'big')}>${mode === 'big' ? '小さく' : '大きく'}</button>
-                <button onClick=${() => setMode('hidden')} aria-label="動画をしまう（音だけ）">しまう</button>
-              </div>`
-            : null}
-        </div>`}
+    ${mine ? null : html`<${VideoBox} yt=${yt} video=${video} mode=${mode} setMode=${setMode} />`}
     <div className="rec-dock yt-dock">
       ${status ? html`<div className=${cx('yt-status', 'is-' + status.kind)} role="status"><span>${status.text}</span>${act}</div>` : null}
       <div className="rec-row">

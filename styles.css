@@ -4055,8 +4055,109 @@ body:has(.rec-dock) .toast-host {
   height: 100%;
   border: 0;
 }
+/* 小さい窓の場所(指で動かすと四すみのどこかに寄る) */
+.yt-video.is-small.corner-tl {
+  right: auto;
+  left: 10px;
+}
+.yt-video.is-small.corner-bl,
+.yt-video.is-small.corner-br {
+  top: auto;
+  bottom: calc(env(safe-area-inset-bottom) + 132px);
+}
+.yt-video.is-small.corner-bl {
+  right: auto;
+  left: 10px;
+}
+.yt-video.is-dragging {
+  transition: none;
+  opacity: 0.92;
+}
+.yt-video.is-dragging iframe {
+  pointer-events: none;
+}
+.yt-grip {
+  flex: none;
+  width: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #1c1c1e;
+  color: #bbb;
+  font-size: 15px;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  border-right: 1px solid rgba(255, 255, 255, 0.16);
+}
+/* 大きく = 画面を上下に分ける。動画は譜面の上(か下)に並び、譜面はそのぶん縮む */
 .yt-video.is-big {
-  width: min(calc(100vw - 20px), 520px);
+  position: relative;
+  top: auto;
+  right: auto;
+  left: auto;
+  bottom: auto;
+  z-index: 2;
+  flex: none;
+  width: 100%;
+  height: var(--yt-h, 36dvh);
+  display: flex;
+  flex-direction: column;
+  border-radius: 0;
+  box-shadow: none;
+  transition: none;
+}
+.yt-video.is-big .yt-frame {
+  flex: 1;
+  min-height: 0;
+  aspect-ratio: auto;
+}
+.yt-video.is-big .yt-video-bar button {
+  height: 30px;
+}
+.yt-split-handle {
+  flex: none;
+  height: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  cursor: ns-resize;
+  touch-action: none;
+}
+.yt-video.at-bottom .yt-split-handle {
+  border-bottom: 0;
+  border-top: 1px solid var(--border);
+}
+.yt-split-handle i {
+  width: 44px;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--muted);
+  opacity: 0.55;
+}
+.song.yt-split > * {
+  order: 5;
+}
+.song.yt-split > .song-top {
+  order: 0;
+}
+.song.yt-split > .song-controls {
+  order: 1;
+}
+.song.yt-split-top > .yt-video {
+  order: 2;
+}
+.song.yt-split-top > .song-body {
+  order: 3;
+}
+.song.yt-split-bottom > .song-body {
+  order: 2;
+}
+.song.yt-split-bottom > .yt-video {
+  order: 3;
 }
 /* しまう(音だけ): 動画は流したまま、見えない大きさにする */
 .yt-video.is-hidden,
@@ -4203,7 +4304,7 @@ body:has(.rec-dock) .toast-host {
 }
 /* 横にコードの一覧が出る広い画面: 動画の小さい窓が一覧の頭を隠さないよう、一覧を窓の下から始める */
 @media (min-width: 1000px) {
-  .song:has(.yt-video.is-small) .strip-side {
+  .song:has(.yt-video.is-small.corner-tr) .strip-side {
     padding-top: 152px;
   }
 }
@@ -5438,3 +5539,236 @@ body:has(.rec-dock) .toast-host {
 .chord-pad { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
 .chord-pad .chip { height: 32px; padding: 0 10px; font-family: var(--chord-font); }
 .chord-pad-sep { width: 1px; align-self: stretch; background: var(--border); margin: 0 2px; }
+/* ---------------------------------------------------------------- 歌詞を正しくする */
+.lf-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin: 2px 0 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.8rem;
+  text-align: left;
+  cursor: pointer;
+}
+.lf-banner span {
+  flex: 1;
+  min-width: 0;
+}
+.lf-banner .icon {
+  color: var(--accent-strong);
+  flex: none;
+}
+.lf-banner-go {
+  flex: none;
+  color: var(--accent-strong);
+}
+.lf-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 8px 0;
+  font-size: 0.85rem;
+}
+.lf-list {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+  max-height: 46vh;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.lf-item + .lf-item {
+  border-top: 1px solid var(--border);
+}
+.lf-item label {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 9px 12px;
+  cursor: pointer;
+}
+.lf-item input {
+  margin-top: 3px;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  accent-color: var(--accent);
+}
+.lf-item.is-off .lf-lines {
+  opacity: 0.45;
+}
+.lf-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  font-size: 0.88rem;
+  line-height: 1.5;
+}
+.lf-before {
+  color: var(--muted);
+  font-size: 0.78rem;
+  text-decoration: line-through;
+  text-decoration-color: rgba(128, 128, 128, 0.5);
+}
+.lf-diff ins {
+  text-decoration: none;
+  background: rgba(52, 168, 83, 0.2);
+  border-radius: 3px;
+  font-weight: 700;
+}
+.lf-diff del {
+  color: #c0392b;
+  opacity: 0.7;
+}
+.lf-paste {
+  margin: 10px 0;
+}
+.lf-paste summary {
+  cursor: pointer;
+  font-weight: 700;
+  font-size: 0.88rem;
+  padding: 6px 0;
+}
+.lf-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 16px;
+}
+.panel-note.is-ok {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+}
+
+/* ---------------------------------------------------------------- 歌い方メモ(洋楽の読み方・和訳・書き込み) */
+.ln-pron {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  width: 100%;
+  margin: -2px 0 6px;
+  padding: 1px 0 2px 2px;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.ln-pron > span {
+  display: block;
+  line-height: 1.45;
+}
+.pr-kana {
+  font-size: 0.74em;
+  font-weight: 600;
+  color: var(--accent-strong);
+  letter-spacing: 0.02em;
+}
+.pr-kana.is-mine::before {
+  content: '✎ ';
+}
+.pr-note {
+  font-size: 0.7em;
+  font-weight: 600;
+  color: var(--text);
+}
+.pr-tip {
+  font-size: 0.66em;
+  color: var(--muted);
+}
+.pr-ja {
+  font-size: 0.68em;
+  color: var(--muted);
+}
+.ln-pron.is-empty {
+  width: auto;
+  font-size: 0.62em;
+  color: var(--muted);
+  opacity: 0.6;
+  margin-top: -4px;
+}
+.song.is-playing .ln-pron.is-empty {
+  display: none;
+}
+.ln-note-line {
+  margin: 4px 0 10px;
+  font-size: 1.05rem;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.ln-note-ai {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-bottom: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: 0.88rem;
+}
+.ln-note-ai small {
+  color: var(--muted);
+  font-size: 0.72rem;
+}
+.ln-note-ai b {
+  color: var(--accent-strong);
+}
+.ln-note-say {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.ln-note-links {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 12px;
+  font-size: 0.85rem;
+}
+@media print {
+  .lf-banner,
+  .ln-pron.is-empty {
+    display: none !important;
+  }
+}
+.panel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px 0 4px;
+}
+.panel-actions:empty {
+  display: none;
+}
+.panel-note.is-warn {
+  color: #b9770e;
+}
+
+/* 上の段にボタンが6つ並ぶとき(洋楽の「読み方」)も、スマホの幅に収める */
+@media (max-width: 430px) {
+  .song-controls:has(> :nth-child(6)) {
+    gap: 4px;
+  }
+  .song-controls:has(> :nth-child(6)) .chip {
+    padding: 0 8px;
+  }
+}

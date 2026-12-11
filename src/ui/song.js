@@ -17,6 +17,8 @@ import { sheetFromFetched } from '../music/sources.js';
 import { krcToSynced, krcCandidates } from '../lib/lyrics.js';
 import { TunerSheet, prepareTuner } from './tuner.js';
 import { StrumCard } from './strum.js';
+import { useLyricsCheck, LyricsFixPanel, usePron, PronRow, LineNotePanel, PronPanel, pronOpts, sheetIsWestern } from './lyricstools.js';
+import { lineKey } from '../music/lyricfix.js';
 import { audioCtx, holdPlayback, releasePlayback, click as clickSound } from '../lib/sound.js';
 import { parseSheet, chordStats } from '../music/sheet.js';
 import { parseChord, chordName, pretty, keyName, shiftKey, keyPrefersFlat, solfege, noteName } from '../music/chord.js';
@@ -193,6 +195,33 @@ function SongReady({ song, reload }) {
 
   const parsed = useMemo(() => parseSheet(song.sheet.text), [song.sheet.text]);
   const stats = useMemo(() => chordStats(parsed.lines), [parsed]);
+  // 歌詞: 正しい歌詞との違い(裏で比べる)・歌い方メモ(洋楽の読み方・和訳・自分の書き込み)
+  const western = useMemo(() => sheetIsWestern(parsed.lines), [parsed]);
+  const lyricsDiff = useLyricsCheck(song, parsed.lines, !st.lyricsCheckOff);
+  const prOpts = pronOpts(st);
+  const pron = usePron(song, parsed.lines, western && !!prOpts.on);
+  const [noteLine, setNoteLine] = useState(null);
+  const pronLayer = useMemo(() => {
+    if (!prOpts.on) return null;
+    const memo = st.memo || {};
+    const get = (i) => {
+      const l = parsed.lines[i];
+      if (!l || l.type !== 'lyric') return null;
+      const t = l.segs.map((x) => x.t).join('').trim();
+      if (!t) return null;
+      const k = lineKey(t);
+      return { ai: pron.map?.get(k) || null, memo: memo[k] || null };
+    };
+    return { get, opts: prOpts, onOpen: (i) => setNoteLine(i) };
+  }, [prOpts.on, prOpts.kana, prOpts.ja, prOpts.tip, st.memo, pron.map, parsed]);
+  const saveMemo = (i, v) => {
+    const l = parsed.lines[i];
+    const k = lineKey(l.segs.map((x) => x.t).join(''));
+    const memo = { ...(st.memo || {}) };
+    if (v && (v.kana || v.note)) memo[k] = v;
+    else delete memo[k];
+    setSt({ memo });
+  };
   const { key: origKey, guessed: keyGuessed } = useMemo(() => songOrigKey(song, parsed), [parsed, song.sheet.key, song.sheet.keyAuto, st.origKey]);
   const soundKey = shiftKey(origKey, transpose);
   const soundFlat = keyPrefersFlat(soundKey);
@@ -1140,7 +1169,7 @@ function SongReady({ song, reload }) {
   const capoLabel = instrument === 'guitar' ? (capo === 0 ? 'カポなし' : `カポ ${capo}`) : null;
   const flatForShape = keyPrefersFlat(shapeKey);
 
-  return html`<div className=${cx('song', 'is-' + instrument, inline && 'has-inline', !prefs.showCurrent && 'no-current', scroll.playing && 'is-playing')}>
+  return html`<div className=${cx('song', 'is-' + instrument, inline && 'has-inline', !prefs.showCurrent && 'no-current', scroll.playing && 'is-playing', music.on && !music.dock.mine && music.dock.video && music.dock.mode === 'big' && 'yt-split yt-split-' + (prefs.ytPos === 'bottom' ? 'bottom' : 'top'))}>
     <${TopBar} song=${song} onMore=${() => setPanel('more')} onApple=${onApple} onMusic=${onMusic} musicOn=${music.on} />
     <div className="song-controls" role="toolbar" aria-label="表示の設定">
       <button
@@ -1168,7 +1197,23 @@ function SongReady({ song, reload }) {
         <button onClick=${() => stepKey(1)} disabled=${transpose >= 6} aria-label="キーを半音上げる"><${Icon} name="plus" size=${15} stroke=${2.4} /></button>
       </span>
       <button className=${cx('chip', inline && 'is-on')} aria-pressed=${inline} onClick=${() => setSt({ [inlineKey]: !inline })} aria-label="歌詞の上の図">図</button>
-      <button className=${cx('chip', strumOpen && 'is-on')} aria-pressed=${strumOpen} onClick=${() => setStrumOpen(!strumOpen)} aria-label="弾き方（ストローク・アルペジオ）の見本">弾き方</button>
+      <button className=${cx('chip', strumOpen && 'is-on')} aria-pressed=${strumOpen} onClick=${() => setStrumOpen(!strumOpen)} aria-label="弾き方（ストローク・アルペジオ）の見本">弾き<span className="lbl-long">方</span></button>
+      ${western
+        ? html`<button
+            className=${cx('chip', prOpts.on && 'is-on')}
+            aria-pressed=${!!prOpts.on}
+            onClick=${() => {
+              if (!prOpts.on) {
+                setSt({ pron: { ...prOpts, on: true } });
+                if (!prefs.pronSeen) {
+                  setPrefs({ pronSeen: true });
+                  toast('英語の行の下に、聞こえ方のカタカナ・和訳を出します。押すと自分のメモも書けます', { ms: 5000 });
+                }
+              } else setPanel('pron');
+            }}
+            aria-label="洋楽の読み方（聞こえ方のカタカナ・和訳・メモ）"
+          >読み<span className="lbl-long">方</span></button>`
+        : null}
     </div>
 
     <div className="song-body">
@@ -1211,6 +1256,11 @@ function SongReady({ song, reload }) {
             </div>
           </div>
 
+          ${lyricsDiff
+            ? html`<button className="lf-banner" onClick=${() => setPanel('lyricsfix')}>
+                <${Icon} name="wand" size=${16} /><span>歌詞が正しい歌詞（${lyricsDiff.source === 'LRCLIB' ? 'Spotify・Apple Music と同じ歌詞' : lyricsDiff.source}）と<b>${lyricsDiff.n}行</b>ちがいます</span><b className="lf-banner-go">見る</b>
+              </button>`
+            : null}
           <div className="strip-top">
             <${ChordStrip} names=${uniqueDisplay} instrument=${instrument} picks=${picks} onTap=${(n) => setChordTap({ display: n })} />
           </div>
@@ -1231,6 +1281,7 @@ function SongReady({ song, reload }) {
             selecting=${!!loopSel}
             picks=${picks}
             chordJump=${prefs.tapToStart !== false}
+            pron=${pronLayer}
           />
           <${SongNav} id=${song.id} />
         </div>
@@ -1354,6 +1405,18 @@ function SongReady({ song, reload }) {
       setShowCurrent=${(v) => setPrefs({ showCurrent: v })}
     />
     <${TextPanel} open=${panel === 'text'} onClose=${() => setPanel(null)} fontScale=${fontScale} setSt=${setSt} />
+    <${LyricsFixPanel} open=${panel === 'lyricsfix'} onClose=${() => setPanel(null)} song=${song} lines=${parsed.lines} />
+    <${PronPanel} open=${panel === 'pron'} onClose=${() => setPanel(null)} st=${st} setSt=${setSt} pron=${pron} western=${western} song=${song} />
+    <${LineNotePanel}
+      open=${noteLine != null}
+      onClose=${() => setNoteLine(null)}
+      song=${song}
+      line=${noteLine != null ? parsed.lines[noteLine] : null}
+      ai=${noteLine != null ? pronLayer?.get(noteLine)?.ai : null}
+      memo=${noteLine != null ? pronLayer?.get(noteLine)?.memo : null}
+      onSave=${(v) => saveMemo(noteLine, v)}
+      onLoop=${() => { scroll.setLoop(noteLine, noteLine); toast('この行をくり返します（▶ で流す）'); }}
+    />
     <${MorePanel}
       open=${panel === 'more'}
       onClose=${() => setPanel(null)}
@@ -1369,6 +1432,9 @@ function SongReady({ song, reload }) {
       onRecPanel=${() => setPanel('rec')}
       musicOn=${music.on}
       onMusic=${() => { if (music.on) setPanel('music'); else { setPanel(null); music.toggle(true); } }}
+      onLyricsFix=${() => setPanel('lyricsfix')}
+      onPron=${() => { if (!prOpts.on) setSt({ pron: { ...prOpts, on: true } }); setPanel('pron'); }}
+      western=${western}
     />
     <${MusicPanel} open=${panel === 'music'} onClose=${() => setPanel(null)} ...${music.panel} onPickOwn=${pickOwn} onOff=${() => music.toggle(false)} onApple=${onApple} />
     <${RecPanel}
@@ -1493,7 +1559,7 @@ function sectionOf(lines, i) {
 }
 
 // chordJump: コード名を押すと、歌詞と同じように「そこから流す」(押さえ方は長押し)。false なら、押すと押さえ方
-const SheetLines = memo(function SheetLines({ lines, display, displays = null, shifts = null, marks = null, onMark = null, instrument, inline, showBars, onChord, onLabel = null, loop = null, selecting = false, picks = null, chordJump = false }) {
+const SheetLines = memo(function SheetLines({ lines, display, displays = null, shifts = null, marks = null, onMark = null, instrument, inline, showBars, onChord, onLabel = null, loop = null, selecting = false, picks = null, chordJump = false, pron = null }) {
   const ref = useRef(null);
   useLayoutEffect(() => {
     fitLines(ref.current);
@@ -1526,7 +1592,9 @@ const SheetLines = memo(function SheetLines({ lines, display, displays = null, s
       const mk = marks?.get(i);
       const d = (displays && shifts && displays.get(shifts[i])) || display;
       const row = html`<${Line} key=${i} i=${i} line=${l} display=${d} instrument=${instrument} inline=${inline} showBars=${showBars} onChord=${onChord} onLabel=${onLabel} selecting=${selecting} picks=${picks} chordJump=${chordJump} loopMark=${!loop || i < loop.from || i > loop.to ? '' : cx('in-loop', i === loop.from && 'loop-start', i === loop.to && 'loop-end')} />`;
-      return mk ? [html`<${ModMark} key=${'m' + i} mark=${mk} instrument=${instrument} onToggle=${onMark} />`, row] : row;
+      const p = pron && l.type === 'lyric' ? pron.get(i) : null;
+      const out = p ? [row, html`<${PronRow} key=${'p' + i} i=${i} ai=${p.ai} memo=${p.memo} opts=${pron.opts} onOpen=${pron.onOpen} />`] : [row];
+      return mk ? [html`<${ModMark} key=${'m' + i} mark=${mk} instrument=${instrument} onToggle=${onMark} />`, ...out] : out;
     })}
   </div>`;
 });
@@ -2239,7 +2307,7 @@ function openAppleMusic(song) {
   }, 1500);
 }
 
-function MorePanel({ open, onClose, song, reload, onText, onTuner, onApple, rec = null, recOn = false, onPickRec, onRecOn, onRecPanel, musicOn = false, onMusic }) {
+function MorePanel({ open, onClose, song, reload, onText, onTuner, onApple, rec = null, recOn = false, onPickRec, onRecOn, onRecPanel, musicOn = false, onMusic, onLyricsFix, onPron, western = false }) {
   const others = (song.sources || []).filter((s) => !(s.source === song.source && s.id === song.sourceId));
   const switchTo = async (s) => {
     if ((song.edited || song.source === 'ear') && !confirm(song.source === 'ear' ? '耳コピの下書きは消えます。切り替えますか？' : '編集した譜面は消えます。切り替えますか？')) return;
@@ -2273,6 +2341,10 @@ function MorePanel({ open, onClose, song, reload, onText, onTuner, onApple, rec 
         : recOn
           ? html`<button className="menu-item is-accent" onClick=${onRecPanel}><${Icon} name="mic" /><span className="menu-item-text">録音の設定<small>${rec.name}</small></span></button>`
           : html`<button className="menu-item is-accent" onClick=${onRecOn}><${Icon} name="mic" /><span className="menu-item-text">録音に合わせる<small>${rec.name}</small></span></button>`}
+    </div>
+    <div className="menu-group">
+      <button className="menu-item" onClick=${onLyricsFix}><${Icon} name="wand" /><span className="menu-item-text">歌詞を正しくする<small>正しい歌詞（Spotify・Apple Music と同じ歌詞が多い LRCLIB・歌ネット）とくらべて、違う行だけ直します。コードの位置はそのまま</small></span></button>
+      <button className="menu-item" onClick=${onPron}><${Icon} name="edit" /><span className="menu-item-text">${western ? '読み方・歌い方メモ' : '歌い方メモ（書き込み）'}<small>${western ? '英語の行の下に、聞こえ方のカタカナ・和訳・コツ。自分の聞こえ方も書き込めます' : '行の下に、自分のメモ（息つぎ・裏声 など）を書き込めます'}</small></span></button>
     </div>
     <div className="menu-group">
       <button className="menu-item" onClick=${() => { onClose(); onApple(); }}><${Icon} name="headphones" /><span className="menu-item-text">Apple Music で原曲を聴く<small>Music アプリで開きます（譜面とは連動しません）</small></span></button>

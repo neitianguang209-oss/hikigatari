@@ -27,6 +27,10 @@ export const DEFAULT_PREFS = {
   musicTapSeen: false, // 曲と合わせる: 「歌詞を押すとそこから流れる」の案内を出したか
   appleCardDismissed: false,
   homeSort: 'recent', // recent | added | title
+  ytPos: 'top', // 動画を大きくしたとき: 譜面の上(top) か 下(bottom) に並べる
+  ytSplit: 0.36, // 大きくしたときの動画の高さ(画面の割合)
+  ytCorner: 'tr', // 小さい窓の場所: tr 右上 | tl 左上 | br 右下 | bl 左下
+  pronSeen: false,
 };
 
 let state = load();

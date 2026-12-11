@@ -689,6 +689,61 @@ async function strumFind(title: string, artist: string) {
   };
 }
 
+// ---- 洋楽の歌い方(読み方・和訳・コツ)を Gemini に作ってもらう
+// 行ごとに: kana = 実際に歌うときの聞こえ方をカタカナで(音のつながり・消える音・弱い音を反映)、ja = 自然な和訳、tip = つまずきやすい所のコツ(無ければ空)
+const PRON_SYSTEM = [
+  'あなたは洋楽の歌い方を日本人に教える先生です。渡すのは、ある曲の英語の歌詞の行(番号つき)です。',
+  '行ごとに次の3つを作ってください。',
+  'kana: ネイティブの歌手が実際に歌っているときの聞こえ方を、カタカナで。単語ごとの辞書の読みではなく、音のつながり(リンキング: get out→ゲラウ、an apple→アナポー)、消える音・弱くなる音(want to→ワナ、t のはじき音、語尾の d/t はほぼ聞こえない)、弱く短く読む機能語を反映する。区切りは息つぎ・単語のまとまりで空白。強く読む所はカタカナをそのまま、弱く速く流す所は小さめの文字(ァィゥェォッャュョ)を使ってよい。英語以外の言語の行も同じようにカタカナで。',
+  'ja: 自然で短い日本語訳(歌の意味がつかめる程度、直訳しすぎない)。',
+  'tip: 日本人がつまずきやすい発音・リズムのコツを1文(20〜50字)。特に無ければ空文字。例:「want to は ワナ と1つにつなげて、t は言わない」',
+  '答えは JSON の配列だけ: [{"i":0,"kana":"…","ja":"…","tip":""}, …]。すべての行に答える。',
+].join('\n');
+
+async function pronChunk(lines: string[], from: number, title: string, artist: string, key: string, models: string[]) {
+  const text = `曲: ${title}${artist ? ` / ${artist}` : ''}\n---\n` + lines.map((l, k) => `${from + k}: ${l}`).join('\n');
+  for (const model of models) {
+    const gc: Record<string, unknown> = { temperature: 0.2, maxOutputTokens: 8192, responseMimeType: 'application/json' };
+    if (/2\.5-flash/.test(model)) gc.thinkingConfig = { thinkingBudget: 0 };
+    const r = await fetch(`${GEMINI}models/${model}:generateContent`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-goog-api-key': key },
+      body: JSON.stringify({ systemInstruction: { parts: [{ text: PRON_SYSTEM }] }, contents: [{ role: 'user', parts: [{ text }] }], generationConfig: gc }),
+      signal: AbortSignal.timeout(60000),
+    }).catch(() => null);
+    if (!r) continue;
+    if (!r.ok) {
+      if (r.status === 401 || r.status === 403) throw new Error('AI のキーが使えません');
+      continue;
+    }
+    // deno-lint-ignore no-explicit-any
+    const j: any = await r.json().catch(() => ({}));
+    // deno-lint-ignore no-explicit-any
+    const raw = (j?.candidates?.[0]?.content?.parts || []).filter((p: any) => p.text && !p.thought).map((p: any) => p.text).join('');
+    try {
+      const arr = JSON.parse(raw.replace(/^```(?:json)?|```$/g, '').trim());
+      if (!Array.isArray(arr)) continue;
+      // deno-lint-ignore no-explicit-any
+      return arr.map((o: any) => ({ i: Number(o.i), kana: String(o.kana || '').slice(0, 200), ja: String(o.ja || '').slice(0, 200), tip: String(o.tip || '').slice(0, 120) })).filter((o: { i: number }) => o.i >= from && o.i < from + lines.length);
+    } catch {
+      // 次のモデルで
+    }
+  }
+  return [];
+}
+
+async function pronMake(lines: string[], title: string, artist: string) {
+  const { key, models } = await geminiSetup();
+  if (!key) throw new Error('AI のキーがありません');
+  const CH = 30;
+  const parts = [];
+  for (let s = 0; s < lines.length; s += CH) parts.push(pronChunk(lines.slice(s, s + CH), s, title, artist, key, models));
+  const got = (await Promise.all(parts)).flat();
+  const out: ({ kana: string; ja: string; tip: string } | null)[] = lines.map(() => null);
+  for (const g of got) if (Number.isInteger(g.i) && !out[g.i]) out[g.i] = { kana: g.kana, ja: g.ja, tip: g.tip };
+  return out;
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
   if (req.method !== 'POST') return json({ error: 'POST only' }, 405);
@@ -718,6 +773,19 @@ Deno.serve(async (req) => {
       const out = await strumFind(title, artist);
       if (out.patterns.length || out.arps.length) await db.from('hikigatari_sheet_cache').upsert({ key: ck, data: out, fetched_at: new Date().toISOString() });
       return json(out);
+    }
+    if (body.action === 'pron') {
+      // deno-lint-ignore no-explicit-any
+      const lines: string[] = (Array.isArray(body.lines) ? body.lines : []).slice(0, 160).map((l: any) => String(l || '').slice(0, 200));
+      if (!lines.length) return json({ items: [] });
+      const ck = `pron1:${(await sha256(lines.join('\n'))).slice(0, 40)}`;
+      if (!body.force) {
+        const { data } = await db.from('hikigatari_sheet_cache').select('data').eq('key', ck).maybeSingle();
+        if (data?.data?.length === lines.length) return json({ items: data.data, cached: true });
+      }
+      const items = await pronMake(lines, title, artist);
+      if (items.filter(Boolean).length >= lines.length * 0.8) await db.from('hikigatari_sheet_cache').upsert({ key: ck, data: items, fetched_at: new Date().toISOString() });
+      return json({ items });
     }
     if (body.action !== 'yt_search') return json({ error: 'unknown action' }, 400);
     if (!title) return json({ items: [] });

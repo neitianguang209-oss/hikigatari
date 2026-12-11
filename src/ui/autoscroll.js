@@ -179,6 +179,12 @@ export function useAutoScroll({ scrollRef, lines, bpm, barsPerLine, beatsPerBar,
       s.tops[+n.dataset.i] = r.top - base;
       s.heights[+n.dataset.i] = r.height;
     });
+    // 行の下の「読み方・和訳・メモ」(data-ip)は、その行の高さに含める
+    el.querySelectorAll('[data-ip]').forEach((n) => {
+      const i = +n.dataset.ip;
+      const r = n.getBoundingClientRect();
+      if (s.tops[i] != null) s.heights[i] = Math.max(s.heights[i], r.bottom - base - s.tops[i]);
+    });
   }, []);
 
   // 読む位置 = 画面の真ん中

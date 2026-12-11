@@ -6,6 +6,25 @@ import { api } from './api.js';
 import { YT_FN_URL } from '../config.js';
 import { norm, baseTitle, sameArtist } from './util.js';
 import { parseLRC } from '../music/lyricsfit.js';
+import { unitsOf } from '../music/lyricfix.js';
+
+// 2つの歌詞がどれくらい同じか(単語・文字の重なり 0〜1)
+function overlap(a, b) {
+  const A = new Map();
+  for (const u of unitsOf(a)) A.set(u.k, (A.get(u.k) || 0) + 1);
+  let hit = 0;
+  let nb = 0;
+  for (const u of unitsOf(b)) {
+    nb++;
+    const c = A.get(u.k) || 0;
+    if (c > 0) {
+      hit++;
+      A.set(u.k, c - 1);
+    }
+  }
+  const na = [...A.values()].reduce((x, y) => x + y, 0) + hit;
+  return na + nb ? (2 * hit) / (na + nb) : 0;
+}
 
 async function lrclib(params) {
   const r = await fetch('https://lrclib.net/api/search?' + new URLSearchParams(params));
@@ -90,7 +109,10 @@ export async function findLyrics({ title, artist, durationMs }) {
     const synced = krcToSynced(k.lines);
     const kText = synced.map((l) => l.text).join('');
     const ref = found ? found.plain.join('') : ut?.lines ? ut.lines.map(lineText).join('') : '';
-    if (synced.some((l) => l.text) && !(kanaRate(ref) > 0.15 && kanaRate(kText) < 0.03)) {
+    // 洋楽: Kugou の歌詞が LRCLIB(Spotify・Apple Music と同じ歌詞が多い)と食い違う(別の版・訳詞まじり)なら、LRCLIB を使う
+    const western = /[A-Za-z]/.test(ref) && kanaRate(ref) < 0.03;
+    const bad = western && found?.synced && overlap(found.plain.join(' '), kText) < 0.7;
+    if (!bad && synced.some((l) => l.text) && !(kanaRate(ref) > 0.15 && kanaRate(kText) < 0.03)) {
       return { synced, plain: tidy(synced.map((l) => l.text)), source: 'Kugou', ruby, wordTimed: true };
     }
   }
@@ -101,6 +123,53 @@ export async function findLyrics({ title, artist, durationMs }) {
     if (r?.lines?.some((l) => lineText(l))) return { synced: null, plain: tidy(r.lines.map(lineText)), source: '歌ネット', ruby };
   } catch {}
   return ruby.size ? { synced: null, plain: [], source: '', ruby } : null;
+}
+
+// 譜面の歌詞を直すための「正しい歌詞」(時刻は要らない)。
+// 洋楽: LRCLIB(Spotify・Apple Music と同じ歌詞の写しが多い。曲の長さがいちばん近い版) → Kugou
+// 日本の曲: 歌ネット(歌詞の公式な掲載サイト) → UtaTen → LRCLIB
+// 戻り値: { lines: [行], source, all: [{ source, lines }] 見つかったもの全部 } | null
+export async function officialLyrics({ title, artist, durationMs, western = false }) {
+  const t = baseTitle(title || '').trim();
+  if (!t) return null;
+  const dur = durationMs ? durationMs / 1000 : null;
+  const fromLrclib = async () => {
+    let list = await lrclib(artist ? { track_name: t, artist_name: artist } : { track_name: t }).catch(() => []);
+    if (!list.length) list = await lrclib({ q: `${t} ${artist || ''}`.trim() }).catch(() => []);
+    const cands = list.filter((x) => !x.instrumental && (x.plainLyrics || x.syncedLyrics) && norm(baseTitle(x.trackName)) === norm(t) && (!artist || sameArtist(x.artistName, artist)));
+    const score = (x) => (dur && x.duration ? Math.min(60, Math.abs(x.duration - dur)) : 5) + (x.plainLyrics ? 0 : 3);
+    const best = cands.sort((a, b) => score(a) - score(b))[0];
+    if (!best) return null;
+    const lines = best.plainLyrics ? String(best.plainLyrics).replace(/\r/g, '').split('\n').map((l) => l.trim()) : parseLRC(best.syncedLyrics).map((l) => l.text);
+    return lines.some(Boolean) ? { source: 'LRCLIB', lines: tidy(lines) } : null;
+  };
+  const fromKrc = async () => {
+    const k = await api('lyrics_krc', { title: t, artist: artist || '', durationMs: durationMs || 0 }).catch(() => null);
+    const s = k?.lines?.length >= 3 ? krcToSynced(k.lines).map((l) => l.text) : [];
+    return s.some(Boolean) ? { source: 'Kugou', lines: tidy(s) } : null;
+  };
+  const fromUtanet = async () => {
+    const r = await api('lyrics', { title: t, artist: artist || '' }).catch(() => null);
+    const l = (r?.lines || []).map(lineText);
+    return l.some(Boolean) ? { source: '歌ネット', lines: tidy(l) } : null;
+  };
+  const fromUtaten = async () => {
+    const r = await api('lyrics_utaten', { title: t, artist: artist || '' }).catch(() => null);
+    const l = (r?.lines || []).map(lineText);
+    return l.some(Boolean) ? { source: 'UtaTen', lines: tidy(l) } : null;
+  };
+  const order = western ? [fromLrclib, fromKrc] : [fromUtanet, fromUtaten, fromLrclib];
+  const all = [];
+  for (const f of order) {
+    try {
+      const r = await f();
+      if (r) {
+        all.push(r);
+        break;
+      }
+    } catch {}
+  }
+  return all.length ? { ...all[0], all } : null;
 }
 
 // 貼り付けられたもの: 歌詞ページの URL か、歌詞そのもの
