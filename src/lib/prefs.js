@@ -31,6 +31,10 @@ export const DEFAULT_PREFS = {
   ytSplit: 0.36, // 大きくしたときの動画の高さ(画面の割合)
   ytCorner: 'tr', // 小さい窓の場所: tr 右上 | tl 左上 | br 右下 | bl 左下
   pronSeen: false,
+  bgPlay: true, // アプリを閉じても(裏に回しても)原曲を流しつづける
+  lastRate: 0.75, // 倍速ボタン: タップで 1× と行き来する速さ(YouTube)
+  lastRateOwn: 0.7, // 同じ(自分の音源)
+  lastRateRec: 0.8, // 同じ(自分の録音)
   ytPremium: false, // YouTube Premium に入っている(動画をふつうの読み込み方にして、アカウントの Premium を効かせる)
 };
 

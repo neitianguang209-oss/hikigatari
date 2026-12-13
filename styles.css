@@ -5772,3 +5772,56 @@ body:has(.rec-dock) .toast-host {
     padding: 0 8px;
   }
 }
+
+/* 倍速ボタン: 長押しで出る速さの一覧 */
+.speed-chip {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+}
+.speed-chip .rec-speed {
+  -webkit-touch-callout: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.speed-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+}
+.speed-menu {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
+  z-index: 61;
+  min-width: 150px;
+  padding: 6px;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-lg);
+  display: flex;
+  flex-direction: column;
+}
+.speed-menu-title {
+  padding: 4px 8px 6px;
+  font-size: 0.7rem;
+  color: var(--muted);
+}
+.speed-menu button {
+  height: 38px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.92rem;
+  text-align: left;
+  cursor: pointer;
+}
+.speed-menu button.is-on {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 700;
+}

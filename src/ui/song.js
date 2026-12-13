@@ -5,7 +5,7 @@ import { Icon, StarIcon, PlayIcon, GuitarIcon, PianoIcon } from './icons.js';
 import { Sheet, Segmented, Stepper, Switch, Spinner, Artwork, ChordText, toast } from './common.js';
 import { GuitarDiagram, GuitarChordCard, PianoKeyboard, StaffDiagram, PianoChordCard, chosenVoicing } from './diagrams.js';
 import { useAutoScroll, glideTo, glideHeading, timelineBeats, timelineOf, timeAtBeat } from './autoscroll.js';
-import { useSongMusic, MusicDock, MusicPanel, loadTiming } from './music.js';
+import { useSongMusic, MusicDock, MusicPanel, loadTiming, SpeedChip } from './music.js';
 import { KeyHear } from './keyhear.js';
 import { useOwnAudio, decodeOwn, mb, CLOUD_MAX } from './ownaudio.js';
 import { findClipIn } from '../music/hook.js';
@@ -1827,7 +1827,6 @@ const mmssRec = (t) => (isFinite(t) ? `${Math.floor(t / 60)}:${String(Math.floor
 // 動画の小窓(タップで大きく/小さく)と、再生位置のつまみ・速さ・「合わせる」
 // status: つまみの上に出す一言 { kind, text, nudge?: 「早く」「遅く」を出す }
 function RecDock({ rec, videoRef, mode, setMode, time, speed, setSpeed, onSeek, status, syncing, onSync, onSyncEnd, onNudge }) {
-  const cycle = () => setSpeed(speed === 1 ? 0.9 : speed === 0.9 ? 0.8 : speed === 0.8 ? 0.7 : 1);
   return html`<${React.Fragment}>
     <div className=${cx('rec-video', rec.isVideo ? 'is-' + mode : 'is-audio')} onClick=${() => rec.isVideo && setMode(mode === 'small' ? 'big' : 'small')}>
       <video ref=${videoRef} src=${rec.url} playsInline preload="auto"></video>
@@ -1860,7 +1859,7 @@ function RecDock({ rec, videoRef, mode, setMode, time, speed, setSpeed, onSeek, 
           aria-label="録音の再生位置"
         />
         <span className="rec-time">${mmssRec(time.d)}</span>
-        <button className=${cx('chip chip-sm rec-speed', speed !== 1 && 'is-on')} onClick=${cycle} aria-label="再生の速さ">${speed === 1 ? '1×' : speed + '×'}</button>
+        <${SpeedChip} speed=${speed} setSpeed=${setSpeed} rates=${[0.5, 0.6, 0.7, 0.8, 0.9, 1]} prefKey="lastRateRec" fallback=${0.8} label="再生の速さ" />
         <button className=${cx('chip chip-sm rec-sync', syncing && 'is-on')} aria-pressed=${syncing} onClick=${syncing ? onSyncEnd : onSync} aria-label=${syncing ? '合わせるのをやめる' : '譜面を歌に合わせる'}>
           ${syncing ? 'やめる' : '合わせる'}
         </button>

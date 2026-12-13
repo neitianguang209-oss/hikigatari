@@ -24,6 +24,81 @@ const html = htm.bind(React.createElement);
 const LEAD = 0.12; // 押した文字・コードの出だしが切れないよう、ほんの少しだけ手前から
 const REACT = 0.2; // 「いまここ」と押すまでの、指の反応の遅れ
 const RATES = [1, 0.75, 0.5]; // YouTube で選べる速さ(音程はそのまま)
+const YT_RATES = [0.5, 0.75, 1, 1.25]; // 倍速ボタンの長押しで選べる速さ(YouTube)
+const OWN_RATES = [0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.1]; // 自分の音源(細かく選べる)
+
+// 倍速ボタン: タップで 1× ⇔ 前に選んだ速さ を行き来。長押し(か右クリック)で速さを選ぶ
+export function SpeedChip({ speed, setSpeed, rates, prefKey = 'lastRate', fallback = 0.75, disabled = false, label = '曲の速さ' }) {
+  const [open, setOpen] = useState(false);
+  const h = useRef({ timer: 0, held: false, x: 0, y: 0 }).current;
+  const clear = () => {
+    clearTimeout(h.timer);
+    h.timer = 0;
+  };
+  useEffect(() => clear, []);
+  const last = () => {
+    const v = getPrefs()[prefKey];
+    return v && v !== 1 && rates.includes(v) ? v : fallback;
+  };
+  const choose = (v) => {
+    setOpen(false);
+    if (v !== 1) setPrefs({ [prefKey]: v });
+    setSpeed(v);
+  };
+  const show = () => {
+    h.timer = 0;
+    h.held = true;
+    try {
+      navigator.vibrate?.(8);
+    } catch {}
+    setOpen(true);
+  };
+  return html`<span className="speed-chip">
+    <button
+      className=${cx('chip chip-sm rec-speed', speed !== 1 && 'is-on')}
+      disabled=${disabled}
+      onPointerDown=${(e) => {
+        h.held = false;
+        clear();
+        if (e.button > 0) return;
+        h.x = e.clientX;
+        h.y = e.clientY;
+        h.timer = setTimeout(show, 450);
+      }}
+      onPointerMove=${(e) => h.timer && Math.abs(e.clientX - h.x) + Math.abs(e.clientY - h.y) > 10 && clear()}
+      onPointerUp=${clear}
+      onPointerLeave=${clear}
+      onPointerCancel=${clear}
+      onContextMenu=${(e) => {
+        e.preventDefault();
+        clear();
+        if (!h.held) show();
+      }}
+      onClick=${() => {
+        if (h.held) {
+          h.held = false;
+          return;
+        }
+        if (speed !== 1) {
+          if (rates.includes(speed)) setPrefs({ [prefKey]: speed });
+          setSpeed(1);
+        } else setSpeed(last());
+      }}
+      aria-label=${`${label}（いま ${speed}×。タップで 1× と ${speed !== 1 ? speed : last()}× を切りかえ、長押しで速さを選ぶ）`}
+    >${speed === 1 ? '1×' : speed + '×'}</button>
+    ${open
+      ? html`<${React.Fragment}>
+          <div className="speed-backdrop" onClick=${() => setOpen(false)}></div>
+          <div className="speed-menu" role="menu" aria-label=${label}>
+            <div className="speed-menu-title">${label}（タップで 1× と行き来）</div>
+            ${rates.map(
+              (v) => html`<button key=${v} role="menuitemradio" aria-checked=${v === speed} className=${cx(v === speed && 'is-on')} onClick=${() => choose(v)}>${v === 1 ? '1×（そのまま）' : v + '×'}</button>`,
+            )}
+          </div>
+        </${React.Fragment}>`
+      : null}
+  </span>`;
+}
 
 const mmss = (t) => (isFinite(t) && t > 0 ? `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}` : '0:00');
 const thumb = (id) => `https://i.ytimg.com/vi/${id}/mqdefault.jpg`;
@@ -69,7 +144,24 @@ export function useYouTube(videoId, on = {}) {
   const [ui, setUi] = useState({ ready: false, state: -1, blocked: false, error: null });
   const cb = useRef(on);
   cb.current = on;
-  const r = useRef({ p: null, ready: false, vid: null, state: -1, raw: 0, base: 0, at: 0, rate: 1, want: null, wantAt: 0, retry: false, wantPlay: false, blockT: 0, pauseT: 0, held: false }).current;
+  const r = useRef({ p: null, ready: false, vid: null, state: -1, raw: 0, base: 0, at: 0, rate: 1, want: null, wantAt: 0, retry: false, wantPlay: false, blockT: 0, pauseT: 0, held: false, hiddenAt: 0, bgTries: 0 }).current;
+  // アプリを閉じた(裏に回した・画面を消した)とき、端末が勝手に止めた動画は流しつづける(設定「アプリを閉じても曲を流す」)。
+  // 閉じてから2秒以内に止まったものだけ(そのあとロック画面などで自分で止めたものは、そのまま止める)
+  const bgAuto = () => getPrefs().bgPlay !== false && r.wantPlay && r.hiddenAt > 0 && performance.now() - r.hiddenAt < 2000;
+  useEffect(() => {
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') {
+        r.hiddenAt = performance.now();
+        r.bgTries = 0;
+      } else if (getPrefs().bgPlay !== false && r.wantPlay && r.ready && r.state === 2) r.p?.playVideo?.();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('pagehide', onVis);
+    return () => {
+      document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('pagehide', onVis);
+    };
+  }, []);
   // 流している間だけ「再生アプリ」扱いにする(iPhone のマナーモードでも鳴る。止めたら Apple Music などの邪魔をしない扱いに戻す)
   const hold = (v) => {
     if (v === r.held) return;
@@ -160,6 +252,13 @@ export function useYouTube(videoId, on = {}) {
         cb.current.onPlay?.();
       } else if (s === 2) {
         setUi((u) => ({ ...u, state: 2 }));
+        // 閉じた拍子に端末が止めた → すぐ流し直す(3回まで)
+        if (bgAuto() && r.bgTries < 3) {
+          r.bgTries++;
+          clearTimeout(r.pauseT);
+          setTimeout(() => !dead && r.wantPlay && r.p?.playVideo?.(), 250);
+          return;
+        }
         // 位置を移した直後に一瞬だけ「一時停止」になることがあるので、少し待って本当に止まっていたら知らせる
         clearTimeout(r.pauseT);
         r.pauseT = setTimeout(() => {
@@ -784,7 +883,6 @@ export function MusicDock({ yt, player, mine, onOk, semis, video, mode, setMode,
     const id = setInterval(() => setTime({ t: player.api.time(), d: player.api.duration() || video?.dur || 0 }), 250);
     return () => clearInterval(id);
   }, [video?.id, mine]);
-  const cycle = () => setSpeed(RATES[(RATES.indexOf(speed) + 1) % RATES.length]);
   const can = mine ? player.ui.ready : !!video;
   const act =
     status?.action === 'sync'
@@ -812,7 +910,7 @@ export function MusicDock({ yt, player, mine, onOk, semis, video, mode, setMode,
         ${mine && semis
           ? html`<button className="chip chip-sm rec-speed is-on" onClick=${onKey} aria-label=${`キー ${signed(semis)} の高さで流しています（押すとキーを変える）`}>${signed(semis)}</button>`
           : null}
-        <button className=${cx('chip chip-sm rec-speed', speed !== 1 && 'is-on')} onClick=${cycle} disabled=${!can} aria-label="曲の速さ">${speed === 1 ? '1×' : speed + '×'}</button>
+        <${SpeedChip} speed=${speed} setSpeed=${setSpeed} rates=${mine ? OWN_RATES : YT_RATES} prefKey=${mine ? 'lastRateOwn' : 'lastRate'} fallback=${mine ? 0.7 : 0.75} disabled=${!can} />
         ${!mine && video && mode === 'hidden'
           ? html`<button className="icon-btn rec-mini" onClick=${() => setMode('small')} aria-label="動画を出す"><${Icon} name="video" size=${18} /></button>`
           : null}
@@ -909,7 +1007,7 @@ export function MusicPanel({ open, onClose, video, mine, own, setSource, onPickO
 
     <div className="panel-field">
       <div className="panel-field-label">曲の速さ（音程はそのまま）</div>
-      <${Segmented} label="曲の速さ" value=${speed} onChange=${setSpeed} options=${RATES.map((v) => ({ value: v, label: v === 1 ? 'そのまま' : `${v}×` }))} />
+      <${Segmented} label="曲の速さ" value=${speed} onChange=${(v) => { if (v !== 1) setPrefs({ [mine ? 'lastRateOwn' : 'lastRate']: v }); setSpeed(v); }} options=${(RATES.includes(speed) ? RATES : [...RATES, speed]).map((v) => ({ value: v, label: v === 1 ? 'そのまま' : `${v}×` }))} />
     </div>
     ${mine
       ? null
