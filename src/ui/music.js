@@ -179,7 +179,8 @@ export function useYouTube(videoId, on = {}) {
         r.p = new YT.Player(slot, {
           videoId,
           // 個人に合わせた広告を出さない読み込み方(YouTube の「プライバシー強化モード」)。広告そのものはアプリからは消せないが、出にくくなる
-          host: 'https://www.youtube-nocookie.com',
+          // YouTube Premium に入っているときは、ふつうの読み込み方(ログインした YouTube のアカウントが効き、広告が出ない)
+          host: getPrefs().ytPremium ? 'https://www.youtube.com' : 'https://www.youtube-nocookie.com',
           width: '100%',
           height: '100%',
           playerVars: { playsinline: 1, rel: 0, fs: 0, iv_load_policy: 3, origin: location.origin },

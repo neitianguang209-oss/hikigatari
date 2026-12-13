@@ -31,6 +31,7 @@ export const DEFAULT_PREFS = {
   ytSplit: 0.36, // 大きくしたときの動画の高さ(画面の割合)
   ytCorner: 'tr', // 小さい窓の場所: tr 右上 | tl 左上 | br 右下 | bl 左下
   pronSeen: false,
+  ytPremium: false, // YouTube Premium に入っている(動画をふつうの読み込み方にして、アカウントの Premium を効かせる)
 };
 
 let state = load();

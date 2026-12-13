@@ -146,6 +146,7 @@ export function Settings() {
         <${Segmented} size="sm" label="歌詞1行の長さ" value=${p.barsPerLine} onChange=${(v) => set({ barsPerLine: v })} options=${[{ value: 0, label: "自動" }, ...[1, 2, 3, 4].map((n) => ({ value: n, label: `${n}小節` }))]} />
       </${Row}>
       <${Switch} label="スタート前に1小節カウント" hint="メトロノームを鳴らしているときだけ、4・3・2・1 と数えてから始まります。鳴らしていないときは、押したらすぐ流れます" checked=${p.countIn} onChange=${(v) => set({ countIn: v })} />
+      <${Switch} label="YouTube Premium に入っている" hint="オン: 原曲の動画を、ログインしている YouTube のアカウントで流します（Premium なら広告が出ません。同じブラウザで youtube.com にログインしておく）。オフ: 広告が出にくい読み込み方" checked=${!!p.ytPremium} onChange=${(v) => set({ ytPremium: v })} />
       <${Switch} label="クリック音（メトロノーム）" hint="曲ごとにも切り替えられます" checked=${p.click} onChange=${(v) => set({ click: v })} />
       <${Switch} label="小節線を表示" checked=${p.showBars} onChange=${(v) => set({ showBars: v })} />
       <${Switch} label="今の行に色を付ける" hint="自動スクロール中、今の行を黄色くします" checked=${!!p.showCurrent} onChange=${(v) => set({ showCurrent: v })} />
