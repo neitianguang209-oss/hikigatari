@@ -4468,6 +4468,43 @@ body:has(.rec-dock) .toast-host {
   color: var(--accent-strong);
 }
 
+/* 自分の YouTube Premium が効いている印(押すと説明) */
+.prem-badge {
+  flex: none;
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 12px;
+  font: inherit;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  cursor: pointer;
+}
+.prem-steps {
+  margin: 6px 0 10px;
+  padding-left: 1.4em;
+  line-height: 1.7;
+}
+.prem-steps li + li {
+  margin-top: 4px;
+}
+.prem-now {
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-weight: 700;
+  font-size: 0.86rem;
+}
+.prem-now.is-bad {
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  color: var(--danger);
+}
+
 /* 保存している音(設定) */
 .stored-list {
   list-style: none;

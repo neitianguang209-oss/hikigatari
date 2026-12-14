@@ -35,9 +35,8 @@ export const DEFAULT_PREFS = {
   lastRate: 0.75, // 倍速ボタン: タップで 1× と行き来する速さ(YouTube)
   lastRateOwn: 0.7, // 同じ(自分の音源)
   lastRateRec: 0.8, // 同じ(自分の録音)
-  ytApp: null, // YouTube を YouTube アプリ本体で流す(広告なし。譜面は時計で進める)。null = ytPremium に合わせる
-  ytAppDelay: 2.5, // YouTube アプリを開いてから曲が鳴り始めるまでの秒(タップで直したぶんから覚える)
-  ytPremium: false, // YouTube Premium に入っている(動画をふつうの読み込み方にして、アカウントの Premium を効かせる)
+  ytPremHideAt: 0, // 「Premium が届いていません」の案内で「あとで」を押した時刻
+  ytPremSeen: null, // 原曲の動画に自分の YouTube Premium が届いていたか(この端末で最後に分かったもの) { ok, where, at }
 };
 
 let state = load();
@@ -61,6 +60,18 @@ function load() {
     return { ...DEFAULT_PREFS, v: PREFS_VERSION };
   }
 }
+
+// ほかのページ(premium.html の確認ページ・別のタブ)が書きかえた設定を読み直す。
+// 確認ページから「戻る」で戻ったとき(前の画面がそのままよみがえる)に、古い設定で上書きしないように
+function reload() {
+  state = load();
+  applyTheme();
+  subs.forEach((f) => f(state));
+}
+try {
+  window.addEventListener('storage', (e) => e.key === KEY && reload());
+  window.addEventListener('pageshow', (e) => e.persisted && reload());
+} catch {}
 
 export function getPrefs() {
   return state;

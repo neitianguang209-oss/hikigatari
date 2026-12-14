@@ -4,14 +4,15 @@ import htm from 'htm';
 import { Icon, GuitarIcon, PianoIcon } from './icons.js';
 import { Segmented, Switch, Sheet, Spinner, toast, copyText } from './common.js';
 import { SyncBadge } from './home.js';
-import { usePrefs } from '../lib/prefs.js';
+import { usePrefs, getPrefs } from '../lib/prefs.js';
 import { api, deviceKey } from '../lib/api.js';
 import { lib, syncNow, useSyncState, exportAll, useLibrary, pendingCount } from '../lib/store.js';
 import { go, back } from '../lib/router.js';
-import { formatAgo, downloadFile, cx } from '../lib/util.js';
+import { formatAgo, downloadFile, cx, deviceLabel } from '../lib/util.js';
 import { listStored, removeStored, mbText } from '../lib/mediastore.js';
 import { ownCloud } from './ownaudio.js';
 import { APP_VERSION } from '../config.js';
+import { PremiumHelp } from './music.js';
 const html = htm.bind(React.createElement);
 
 function Section({ title, children }) {
@@ -81,6 +82,22 @@ function StoredMedia({ keepDays, setKeepDays }) {
   </${React.Fragment}>`;
 }
 
+// 原曲の動画に、自分の YouTube Premium が効いているか(この端末で最後に流したときの結果)と、直し方
+function PremiumRow() {
+  const [open, setOpen] = useState(false);
+  const seen = getPrefs().ytPremSeen;
+  const here = seen && seen.where === deviceLabel() ? seen : null;
+  const hint = !here
+    ? 'この端末では、まだ分かりません（原曲の動画を流すと分かります）'
+    : here.ok
+      ? `効いています（広告なし）・${formatAgo(here.at)}に確認`
+      : `届いていないようです（広告が出ることがあります）・${formatAgo(here.at)}に確認`;
+  return html`<${Row} label="YouTube Premium（広告なし）" hint=${hint}>
+    <button className="btn btn-sm" onClick=${() => setOpen(true)}>${here && !here.ok ? '直し方' : 'くわしく'}</button>
+    <${PremiumHelp} open=${open} onClose=${() => setOpen(false)} />
+  </${Row}>`;
+}
+
 function Row({ label, hint, children }) {
   return html`<div className="set-row"><div className="set-row-text"><span>${label}</span>${hint ? html`<small>${hint}</small>` : null}</div><div className="set-row-ctl">${children}</div></div>`;
 }
@@ -146,8 +163,7 @@ export function Settings() {
         <${Segmented} size="sm" label="歌詞1行の長さ" value=${p.barsPerLine} onChange=${(v) => set({ barsPerLine: v })} options=${[{ value: 0, label: "自動" }, ...[1, 2, 3, 4].map((n) => ({ value: n, label: `${n}小節` }))]} />
       </${Row}>
       <${Switch} label="スタート前に1小節カウント" hint="メトロノームを鳴らしているときだけ、4・3・2・1 と数えてから始まります。鳴らしていないときは、押したらすぐ流れます" checked=${p.countIn} onChange=${(v) => set({ countIn: v })} />
-      <${Switch} label="YouTube は YouTube アプリで流す（広告なし）" hint="オン: 歌詞を押すと YouTube アプリ本体がそこから流れ、譜面はこちらで進みます（Premium が効くので広告なし。ずれたら、いま歌っている歌詞をタップ）。オフ: この画面に動画を埋め込みます（ぴったり連動しますが、iPhone・iPad では Premium でも広告が出ます）" checked=${!!(p.ytApp ?? p.ytPremium)} onChange=${(v) => set({ ytApp: v })} />
-      <${Switch} label="YouTube Premium に入っている" hint="埋め込みで流すときに、ふつうの読み込み方にします（パソコンの Chrome などで youtube.com にログインしていれば広告が出ません）" checked=${!!p.ytPremium} onChange=${(v) => set({ ytPremium: v })} />
+      <${PremiumRow} />
       <${Switch} label="アプリを閉じても曲を流す" hint="原曲の動画を流している途中でホームに戻ったり画面を消したりしても、止めずに流しつづけます（YouTube Premium のアカウントで。端末によっては止まることがあります。自分の音源はいつも流れます）" checked=${p.bgPlay !== false} onChange=${(v) => set({ bgPlay: v })} />
       <${Switch} label="クリック音（メトロノーム）" hint="曲ごとにも切り替えられます" checked=${p.click} onChange=${(v) => set({ click: v })} />
       <${Switch} label="小節線を表示" checked=${p.showBars} onChange=${(v) => set({ showBars: v })} />

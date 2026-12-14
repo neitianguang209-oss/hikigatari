@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="referrer" content="strict-origin-when-cross-origin" />
+<meta name="theme-color" content="#FAF7F2" />
+<title>Premium が届くか確かめる - ひきがたり</title>
+<style>
+  :root { --bg: #faf7f2; --ink: #2b2620; --muted: #7a7166; --line: #e6dfd3; --accent: #b4532a; --ok: #2f7d4f; --bad: #b3261e; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #16171a; --ink: #ece7df; --muted: #a39b90; --line: #2c2d31; --accent: #e08a5c; --ok: #6cc08b; --bad: #ff8a80; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.7 -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Yu Gothic UI", sans-serif; }
+  main { max-width: 560px; margin: 0 auto; padding: max(16px, env(safe-area-inset-top)) 16px 40px; }
+  h1 { font-size: 1.15rem; margin: 4px 0 6px; }
+  a { color: var(--accent); }
+  .btn.primary, a.btn { color: var(--ink); }
+  a.btn.primary { color: #fff; }
+  .lead { color: var(--muted); font-size: 0.9rem; margin: 0 0 12px; }
+  .where { display: inline-block; padding: 2px 10px; border-radius: 999px; border: 1px solid var(--line); font-size: 0.82rem; margin-bottom: 10px; }
+  .player { position: relative; width: 100%; aspect-ratio: 16 / 9; background: #000; border-radius: 12px; overflow: hidden; }
+  .player > div, .player iframe { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .result { margin: 14px 0; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); font-weight: 700; }
+  .result.is-ok { border-color: var(--ok); color: var(--ok); }
+  .result.is-bad { border-color: var(--bad); color: var(--bad); }
+  .result small { display: block; font-weight: 400; color: var(--ink); margin-top: 6px; line-height: 1.7; }
+  ol { padding-left: 1.4em; margin: 6px 0; }
+  .btns { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--line); background: transparent; color: var(--ink); font: inherit; font-weight: 700; text-decoration: none; cursor: pointer; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  details { margin-top: 16px; color: var(--muted); font-size: 0.8rem; }
+  pre { white-space: pre-wrap; word-break: break-all; font-size: 0.72rem; background: color-mix(in srgb, var(--line) 50%, transparent); padding: 8px; border-radius: 8px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>YouTube Premium が届くか確かめる</h1>
+  <p class="lead">ひきがたりの画面に埋め込んだ YouTube が「自分の YouTube（Premium）」として流れているかを調べます。下の動画の ▶ を押してください（数秒で結果が出ます）。</p>
+  <span class="where" id="where"></span>
+  <div class="player"><div id="yt"></div></div>
+  <div class="result" id="result">▶ を押すと、ここに結果が出ます</div>
+  <div id="next"></div>
+  <div class="btns">
+    <a class="btn" href="./" id="back">ひきがたりに戻る</a>
+    <button class="btn" type="button" id="again">もう一度調べる</button>
+  </div>
+  <details><summary>くわしい記録（うまくいかないとき、この中身を Claude に見せてください）</summary><pre id="log"></pre></details>
+</main>
+<script>
+  // ひきがたり本体(src/lib/util.js の deviceLabel)と同じ書き方。結果は本体の設定(hk.prefs の ytPremSeen)にも残す
+  const ua = navigator.userAgent;
+  const standalone = window.matchMedia('(display-mode: standalone)').matches || !!navigator.standalone;
+  const ios = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+  function deviceLabel() {
+    let d = 'この端末';
+    if (/iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) d = 'iPad';
+    else if (/iPhone/.test(ua)) d = 'iPhone';
+    else if (/Android/.test(ua)) d = 'Android';
+    else if (/Windows/.test(ua)) d = 'Windows PC';
+    else if (/Macintosh/.test(ua)) d = 'Mac';
+    let b = '';
+    if (standalone) b = 'ホーム画面';
+    else if (/Edg\//.test(ua)) b = 'Edge';
+    else if (/CriOS|Chrome\//.test(ua)) b = 'Chrome';
+    else if (/Safari\//.test(ua)) b = 'Safari';
+    return b ? `${d}（${b}）` : d;
+  }
+  const where = deviceLabel();
+  document.getElementById('where').textContent = 'いまの開き方: ' + where + (ios ? (standalone ? ' … ホーム画面のアプリ' : ' … Safari などのタブ') : '');
+
+  const VID = new URLSearchParams(location.search).get('v') || 'ZRtdQ81jPUQ';
+  const logs = [];
+  const t0 = performance.now();
+  const log = (m) => { logs.push(((performance.now() - t0) / 1000).toFixed(1) + 's ' + m); document.getElementById('log').textContent = [`開き方: ${where} / standalone=${standalone}`, `UA: ${ua}`, ...logs].join('\n'); };
+  let player = null;
+  let decided = false;
+  let timer = 0;
+  const appUrl = new URL('./', location.href).href;
+
+  function show(ok) {
+    decided = true;
+    const r = document.getElementById('result');
+    r.className = 'result ' + (ok ? 'is-ok' : 'is-bad');
+    r.innerHTML = ok
+      ? '届いています（広告なし）<small>この開き方なら、ひきがたりの動画は自分の Premium で流れます。ひきがたりの下の欄に「Premium」と出ます。</small>'
+      : '届いていません（広告が出ます）<small>この開き方では、埋め込んだ YouTube が自分の Premium になっていません。下の直し方を試してください。</small>';
+    try {
+      const p = JSON.parse(localStorage.getItem('hk.prefs') || '{}');
+      p.ytPremSeen = { ok, where, at: Date.now() };
+      localStorage.setItem('hk.prefs', JSON.stringify(p));
+    } catch {}
+    const next = document.getElementById('next');
+    if (ok) { next.innerHTML = ''; return; }
+    // youtube.com への普通のリンクは iPhone では YouTube アプリが横取りするので、noapp を付けてブラウザのまま開く
+    const login = 'https://www.youtube.com/?noapp=1';
+    if (ios && standalone) {
+      next.innerHTML = `<p><b>ホーム画面のアプリのままだと、iPhone の決まりで届かないことが多いです。</b>いちばん確実なのは Safari のタブで使う方法です。</p>
+        <ol>
+          <li>設定アプリ → <b>アプリ</b> → <b>Safari</b> → 「<b>サイト越えトラッキングを防ぐ</b>」をオフ</li>
+          <li>下の「Safari で開く」で、ひきがたりを Safari で開く（開かなければ「住所をコピー」して Safari に貼る）</li>
+          <li>Safari のひきがたりで合言葉を入れる（ホーム画面のアプリとは保存場所が別なので、最初の1回だけ）</li>
+          <li>Safari で youtube.com に Premium のアカウントでログインしておく</li>
+          <li>Safari のひきがたりで曲を流し、下の欄に「Premium」と出れば完了（ここで確かめるなら、Safari のひきがたりの 設定 → YouTube Premium → 「確認ページで確かめる」）</li>
+        </ol>
+        <div class="btns"><a class="btn primary" href="x-safari-${appUrl}">ひきがたりを Safari で開く</a><button class="btn" type="button" id="copy">住所をコピー</button></div>
+        <p style="color:var(--muted);font-size:.85rem">ホーム画面のアプリのまま試すなら: 1 の設定をオフにしたうえで <a href="${login}" target="_blank" rel="noopener">YouTube にログイン</a> を押し、開いた画面でログインして閉じ、「もう一度調べる」。</p>`;
+      document.getElementById('copy').onclick = async () => {
+        try { await navigator.clipboard.writeText(appUrl); document.getElementById('copy').textContent = 'コピーしました'; } catch { prompt('この住所を Safari に貼ってください', appUrl); }
+      };
+    } else if (ios) {
+      next.innerHTML = `<ol>
+          <li>設定アプリ → <b>アプリ</b> → <b>Safari</b> → 「<b>サイト越えトラッキングを防ぐ</b>」をオフ</li>
+          <li><a href="${login}" target="_blank" rel="noopener">YouTube にログイン</a>（Safari のまま開きます。右上が自分のアカウントになっていれば、そのまま戻る）</li>
+          <li>このページを読み込み直して、もう一度 ▶</li>
+        </ol>`;
+    } else {
+      next.innerHTML = `<ol>
+          <li>このブラウザで <a href="${login}" target="_blank" rel="noopener">youtube.com</a> を開き、Premium のアカウントでログインしておく</li>
+          <li>それでも届かないときは、ブラウザの設定で youtube.com の Cookie を許可する（Chrome: 設定 → プライバシーとセキュリティ → サードパーティ Cookie → 「サードパーティ Cookie の使用を許可するサイト」に [*.]youtube.com を足す）</li>
+          <li>このページを読み込み直して、もう一度 ▶</li>
+        </ol>`;
+    }
+  }
+
+  window.onYouTubeIframeAPIReady = () => {
+    player = new YT.Player('yt', {
+      videoId: VID,
+      host: 'https://www.youtube.com',
+      width: '100%',
+      height: '100%',
+      playerVars: { playsinline: 1, rel: 0, origin: location.origin },
+      events: {
+        onReady: () => log('ready'),
+        onError: (e) => {
+          log('error ' + e.data);
+          const r = document.getElementById('result');
+          r.className = 'result is-bad';
+          r.innerHTML = `この動画を流せませんでした（${e.data}）<small>動画のほうの都合です。住所の最後に <b>?v=動画のID</b> を付けると、別の動画で確かめられます。</small>`;
+        },
+        onStateChange: (e) => {
+          const vd = player.getVideoData?.() || {};
+          log(`state ${e.data} t=${(player.getCurrentTime?.() || 0).toFixed(2)} dur=${(player.getDuration?.() || 0).toFixed(1)} bg=${vd.backgroundable}`);
+          if (e.data === 1 && !decided) {
+            clearTimeout(timer);
+            // 流れ始めてから少し待って見る(読み込んだだけのときは、いつも false)
+            timer = setTimeout(() => {
+              const d = player.getVideoData?.() || {};
+              log('videoData ' + JSON.stringify(d));
+              try { log('playerInfo keys ' + Object.keys(player.playerInfo || {}).join(',')); } catch {}
+              show(!!d.backgroundable);
+            }, 1500);
+          }
+        },
+      },
+    });
+  };
+  document.getElementById('again').onclick = () => location.reload();
+  // ひきがたりから来たときは、元の画面(流していた曲)へ戻る
+  document.getElementById('back').onclick = (e) => {
+    try {
+      if (document.referrer && new URL(document.referrer).origin === location.origin && history.length > 1) {
+        e.preventDefault();
+        history.back();
+      }
+    } catch {}
+  };
+</script>
+<script src="https://www.youtube.com/iframe_api"></script>
+</body>
+</html>

@@ -16,7 +16,7 @@ import { getPrefs, setPrefs, usePrefs } from '../lib/prefs.js';
 import { findLyrics, krcToSynced, krcCandidates } from '../lib/lyrics.js';
 import { mcToSheet } from '../music/mcsheet.js';
 import { alignLines, mcDirect, mcSyncedLines, syncedLines, vocalSpans, mcSpans, tapTime, rankVideos, parseYouTubeId } from '../music/timing.js';
-import { cx, baseTitle, signed } from '../lib/util.js';
+import { cx, baseTitle, signed, deviceLabel } from '../lib/util.js';
 import { useOwnPlayer, mb, CLOUD_MAX } from './ownaudio.js';
 import { holdPlayback, releasePlayback } from '../lib/sound.js';
 const html = htm.bind(React.createElement);
@@ -136,15 +136,24 @@ function loadApi() {
   return apiLoad;
 }
 
+// この端末(ブラウザ・ホーム画面アプリごと)で、最後に分かった Premium の効き具合を覚えておく(設定の画面で見せる)
+function notePremium(ok) {
+  const prev = getPrefs().ytPremSeen;
+  const where = deviceLabel();
+  if (prev && prev.ok === ok && prev.where === where && Date.now() - (prev.at || 0) < 6 * 3600e3) return;
+  setPrefs({ ytPremSeen: { ok, where, at: Date.now() } });
+}
+
 // videoId の動画を、host(setHost で渡された場所)に置く。動画が変わっても置き直さず、中身だけ入れ替える。
 // on: { onPlay, onPause, onError(code, videoId) }(動画の側のボタンで再生・一時停止されたときも呼ばれる)
 // 戻り値の api は自動スクロールの時計として使う(time は「耳に聞こえている位置」をなめらかに返す)
 export function useYouTube(videoId, on = {}) {
   const [host, setHost] = useState(null);
-  const [ui, setUi] = useState({ ready: false, state: -1, blocked: false, error: null });
+  // premium: この動画の窓に、自分の YouTube Premium が効いているか(null = まだ分からない)
+  const [ui, setUi] = useState({ ready: false, state: -1, blocked: false, error: null, premium: null });
   const cb = useRef(on);
   cb.current = on;
-  const r = useRef({ p: null, ready: false, vid: null, state: -1, raw: 0, base: 0, at: 0, rate: 1, want: null, wantAt: 0, retry: false, wantPlay: false, blockT: 0, pauseT: 0, held: false, hiddenAt: 0, bgTries: 0 }).current;
+  const r = useRef({ p: null, ready: false, vid: null, state: -1, raw: 0, base: 0, at: 0, rate: 1, want: null, wantAt: 0, retry: false, wantPlay: false, blockT: 0, pauseT: 0, premT: 0, held: false, hiddenAt: 0, bgTries: 0 }).current;
   // アプリを閉じた(裏に回した・画面を消した)とき、端末が勝手に止めた動画は流しつづける(設定「アプリを閉じても曲を流す」)。
   // 閉じてから2秒以内に止まったものだけ(そのあとロック画面などで自分で止めたものは、そのまま止める)
   const bgAuto = () => getPrefs().bgPlay !== false && r.wantPlay && r.hiddenAt > 0 && performance.now() - r.hiddenAt < 2000;
@@ -233,11 +242,32 @@ export function useYouTube(videoId, on = {}) {
     let dead = false;
     const slot = document.createElement('div');
     host.appendChild(slot);
-    setUi({ ready: false, state: -1, blocked: false, error: null });
+    setUi({ ready: false, state: -1, blocked: false, error: null, premium: null });
+    // Premium が効いているか: 流れ始めてから、プレーヤーが教えてくれる動画の情報の backgroundable(裏で流せる = Premium の特典)を見る。
+    // ログインが届いていない窓では false(2026-12-14 にパソコンの Chrome で確認: ログインあり true / youtube-nocookie false)。
+    // 読み込んだだけのときはいつも false なので、流れ始めて少し待ってから見る
+    // 値がもらえないとき(true/false 以外)は「分からない」のまま。1.2秒後と5秒後に見て、一度でも true なら効いている
+    const checkPremium = () => {
+      clearTimeout(r.premT);
+      const look = (later) => {
+        r.premT = setTimeout(() => {
+          if (dead || r.state !== 1) return;
+          const vd = r.p?.getVideoData?.();
+          if (!vd || (r.vid && vd.video_id && vd.video_id !== r.vid) || typeof vd.backgroundable !== 'boolean') return;
+          const ok = vd.backgroundable;
+          // 1回目が false のときは、まだ決めずにもう一度見る(すぐに「届いていない」と出さない)
+          if (!ok && later) return look(0);
+          setUi((u) => (u.premium === true || u.premium === ok ? u : { ...u, premium: ok }));
+          notePremium(ok);
+        }, later ? 1200 : 3800);
+      };
+      look(1);
+    };
     const onState = (s) => {
       if (dead) return;
       r.state = s;
       if (s === 1) {
+        checkPremium();
         clearTimeout(r.blockT);
         clearTimeout(r.pauseT);
         // 広告のあと・最初に動画を押したあとなど、頼んだ場所から始まっていなければ、もう一度そこへ
@@ -277,9 +307,9 @@ export function useYouTube(videoId, on = {}) {
         r.vid = videoId;
         r.p = new YT.Player(slot, {
           videoId,
-          // 個人に合わせた広告を出さない読み込み方(YouTube の「プライバシー強化モード」)。広告そのものはアプリからは消せないが、出にくくなる
-          // YouTube Premium に入っているときは、ふつうの読み込み方(ログインした YouTube のアカウントが効き、広告が出ない)
-          host: getPrefs().ytPremium ? 'https://www.youtube.com' : 'https://www.youtube-nocookie.com',
+          // ふつうの読み込み方(この端末でログインしている自分の YouTube が効く。Premium なら広告なし・裏でも流せる)。
+          // youtube-nocookie(プライバシー強化モード)はログインがいっさい届かず、Premium でも広告が出るので使わない
+          host: 'https://www.youtube.com',
           width: '100%',
           height: '100%',
           playerVars: { playsinline: 1, rel: 0, fs: 0, iv_load_policy: 3, origin: location.origin },
@@ -308,6 +338,7 @@ export function useYouTube(videoId, on = {}) {
       dead = true;
       clearTimeout(r.blockT);
       clearTimeout(r.pauseT);
+      clearTimeout(r.premT);
       hold(false);
       try {
         r.p?.destroy?.();
@@ -323,94 +354,10 @@ export function useYouTube(videoId, on = {}) {
     r.vid = videoId;
     Object.assign(r, { raw: 0, base: 0, want: null, wantPlay: false, state: 5 });
     r.p.cueVideoById?.(videoId);
-    setUi((u) => ({ ...u, state: 5, blocked: false, error: null }));
+    setUi((u) => ({ ...u, state: 5, blocked: false, error: null, premium: null }));
   }, [videoId, ui.ready]);
 
   return { setHost, ui, api: api.current };
-}
-
-// ---------------------------------------------------------------- YouTube アプリで流す(広告なし)
-//
-// アプリの中に埋め込んだ動画は「よそのサイトの中の YouTube」なので、iPhone・iPad では YouTube のログイン(Premium)が
-// 届かず、広告が出る。そこで音は YouTube アプリ本体(Premium が効く。広告なし・裏で流せる)で流し、
-// ひきがたりは自分の時計で譜面を進める。ずれたら、いま歌っている歌詞を1回タップすれば合う。
-//
-// 開いてから曲が鳴り始めるまでの待ち時間(アプリの切り替え＋読み込み)は端末ごとに違うので、
-// 開いた直後にタップで直したぶんから少しずつ覚える(prefs.ytAppDelay)
-const APP_DELAY = 2.5;
-export const ytAppUrl = (id, sec) => `https://www.youtube.com/watch?v=${id}${sec >= 1 ? `&t=${Math.floor(sec)}s` : ''}`;
-
-function useAppClock(dur) {
-  const r = useRef({ playing: false, base: 0, at: 0, pend: 0, openedAt: 0 }).current;
-  const [state, setState] = useState(5);
-  const dref = useRef(dur);
-  dref.current = dur;
-  const api = useRef(null);
-  if (!api.current) {
-    const now = () => performance.now();
-    api.current = {
-      time: () => (r.playing ? r.base + Math.max(0, now() - r.at) / 1000 : r.base),
-      seek(t) {
-        r.base = Math.max(0, t);
-        r.at = now();
-      },
-      play() {
-        if (r.playing) return;
-        // YouTube を開いた直後は、曲が鳴り始めるまで時計を止めておく
-        r.at = now() + r.pend * 1000;
-        r.pend = 0;
-        r.playing = true;
-        setState(1);
-      },
-      pause() {
-        if (!r.playing) return;
-        r.base = api.current.time();
-        r.playing = false;
-        r.pend = 0;
-        setState(2);
-      },
-      ended: () => !!dref.current && api.current.time() >= dref.current - 0.2,
-      duration: () => dref.current || 0,
-      title: () => '',
-      setRate() {},
-      playing: () => r.playing,
-      pending: () => r.pend > 0,
-      // YouTube アプリをその時刻(動画の秒)で開く。押した指の動きの中で呼ぶこと(でないと開けない)
-      open(id, sec) {
-        const s = Math.max(0, Math.floor(sec));
-        const a = document.createElement('a');
-        a.href = ytAppUrl(id, s);
-        a.target = '_blank';
-        a.rel = 'noopener';
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        r.pend = Math.max(0.3, Math.min(6, Number(getPrefs().ytAppDelay) || APP_DELAY));
-        r.openedAt = now();
-        // 流している途中で開き直したときは、その場で時計を合わせる
-        if (r.playing) {
-          r.base = s;
-          r.at = now() + r.pend * 1000;
-          r.pend = 0;
-        }
-        return s;
-      },
-      // タップで「いまここ」に合わせた。開いてすぐ(20秒以内)の直しは、待ち時間の見積もりにも反映する
-      setNow(t) {
-        const diff = t - api.current.time(); // + なら時計が遅れていた
-        r.base = Math.max(0, t);
-        r.at = now();
-        if (r.openedAt && now() - r.openedAt < 20000 && Math.abs(diff) < 2) {
-          const old = Number(getPrefs().ytAppDelay) || APP_DELAY;
-          const est = Math.max(0.3, Math.min(6, old - diff));
-          setPrefs({ ytAppDelay: Math.round((old * 0.5 + est * 0.5) * 10) / 10 });
-        }
-        r.openedAt = 0;
-        return diff;
-      },
-    };
-  }
-  return { ui: { ready: true, state, blocked: false, error: null }, api: api.current };
 }
 
 // ---------------------------------------------------------------- 譜面の行と曲の時刻を結びつける
@@ -495,9 +442,6 @@ export function useSongMusic({ song, st, setSt, lines, bpm, totalBeats, scrollAp
   // 自分の音源があれば、それを流す(YouTube にしたいときは settings.musicSrc = 'yt')
   const mine = !!own?.own && st.musicSrc !== 'yt';
   const video = !mine && st.yt?.id ? st.yt : null;
-  // YouTube アプリで流す(広告なし)。決めていなければ「Premium に入っている」に合わせる
-  const [prefs] = usePrefs();
-  const appMode = !mine && (prefs.ytApp ?? !!prefs.ytPremium);
   // 動画(音源)ごとの合わせ込み: pts = 「譜面の時刻 t のところは、動画では off 秒ずれている」の目印(歌に合わせるで作る)。
   // 1か所なら全体を同じだけずらし、何か所かあれば、あいだはなめらかにつなぐ(前奏や間奏の長さが違う動画・テンポの揺れる曲でも合う)
   const fixKey = mine ? 'own:' + own.own.fp : video ? video.id : null;
@@ -526,10 +470,13 @@ export function useSongMusic({ song, st, setSt, lines, bpm, totalBeats, scrollAp
   const [speed, setSpeedState] = useState(1);
   const [syncing, setSyncing] = useState(false);
   const [tip, setTip] = useState(() => !getPrefs().musicTapSeen);
+  // 「Premium が届いていません」の案内は、「あとで」を押したらこの端末では3日出さない(曲を開くたびに出ないように)
+  const [prefsNow] = usePrefs();
+  const premHidden = Date.now() - (prefsNow.ytPremHideAt || 0) < 3 * 864e5;
   const bad = useRef(new Set()); // この端末で流せなかった動画
   const live = useRef({});
 
-  const yt = useYouTube(on && !mine && !appMode ? video?.id : null, {
+  const yt = useYouTube(on && !mine ? video?.id : null, {
     onPlay: () => {
       const s = scrollApi.current;
       if (s && !s.isPlaying()) s.start();
@@ -558,8 +505,7 @@ export function useSongMusic({ song, st, setSt, lines, bpm, totalBeats, scrollAp
 
   // 自分の音源(流し終わったら譜面も止める)
   const mp = useOwnPlayer(on && mine ? own.rec : null, { semis, voice, onEnd: () => scrollApi.current?.stop() });
-  const app = useAppClock(video?.dur || (song.durationMs ? song.durationMs / 1000 : 0));
-  const player = mine ? mp : appMode ? app : yt;
+  const player = mine ? mp : yt;
 
   // 譜面の行 ↔ 曲の時刻。作ったものは手元に置いておき、譜面が変わったら作り直す。
   // 自分の音源は原曲(アルバム)の音なので、時刻つき歌詞(原曲の時刻)を先に探す
@@ -631,7 +577,7 @@ export function useSongMusic({ song, st, setSt, lines, bpm, totalBeats, scrollAp
 
   // リンクで選んだ動画などは、流れ始めてから長さと題名が分かる
   useEffect(() => {
-    if (!on || !video || appMode || yt.ui.state !== 1) return;
+    if (!on || !video || yt.ui.state !== 1) return;
     const d = Math.round(yt.api.duration());
     const title = yt.api.title();
     const patch = {};
@@ -665,16 +611,9 @@ export function useSongMusic({ song, st, setSt, lines, bpm, totalBeats, scrollAp
   // 曲の前の映像だけの場面のあいだ、譜面は1行目で待つ。自分の音源(原曲そのもの)と、ほかの動画では 0
   const intro = !mine && timing?.base === 'yt' && timing.offset && video?.id === timing.vid ? timing.offset : 0;
   const songTime = () => pa.time() - intro;
-  // YouTube アプリで流すとき: ▶ を押したら、いまの位置で YouTube アプリを開く(歌詞を押して開いた直後は開き直さない)
-  const play = appMode
-    ? () => {
-        if (!app.api.pending() && video) app.api.seek(app.api.open(video.id, app.api.time()));
-        app.api.play();
-      }
-    : pa.play;
   const clock =
     on && ready
-      ? { time: songTime, seekTime: (t) => pa.seek(t + intro), play, pause: pa.pause, ended: pa.ended, duration: () => (pa.duration() || dur) - intro, anchors, bps, sync: syncing }
+      ? { time: songTime, seekTime: (t) => pa.seek(t + intro), play: pa.play, pause: pa.pause, ended: pa.ended, duration: () => (pa.duration() || dur) - intro, anchors, bps, sync: syncing }
       : null;
 
   const nextT = (i) => {
@@ -725,36 +664,7 @@ export function useSongMusic({ song, st, setSt, lines, bpm, totalBeats, scrollAp
       setTip(false);
       setPrefs({ musicTapSeen: true });
     }
-    if (appMode) {
-      // 流している間に押した = 「いま歌っているのはここ」。YouTube アプリはそのまま、譜面の時計だけ合わせる
-      if (s?.isPlaying()) {
-        const at = t != null ? t + offAt(t) : clockAtBeat(beat);
-        app.api.setNow(at + intro + REACT);
-        toast('ここに合わせました', { ms: 1100 });
-        return;
-      }
-      // 止まっているときに押した = そこから YouTube アプリで流す(秒は切り捨てで開くので、譜面もその秒から)
-      const want = t != null ? Math.max(0, t + offAt(t) - (opt.lead ?? LEAD)) : clockAtBeat(beat);
-      const sec = app.api.open(video.id, want + intro);
-      s?.playFrom({ beat, time: sec - intro });
-      return;
-    }
     s?.playFrom({ beat, time: t != null ? Math.max(0, t + offAt(t) - (opt.lead ?? LEAD)) : null });
-  };
-  // 時刻の分からない行を押したとき: 拍から曲の時刻を見積もる(目印のあいだをつなぐ)
-  const clockAtBeat = (beat) => {
-    const st0 = scrollApi.current?.starts || [];
-    const i = Math.max(0, st0.findIndex((b, k) => b <= beat && (st0[k + 1] == null || st0[k + 1] > beat)));
-    const before = [...anchors].reverse().find((a) => a.line <= i);
-    if (before) return before.t + ((beat - (st0[before.line] || 0)) / (bps || 1));
-    return beat / (bps || 1);
-  };
-  // YouTube アプリをいまの位置で開き直す(止めていたのを流し直す・アプリを閉じてしまったとき)
-  const openApp = () => {
-    if (!video) return;
-    const s = scrollApi.current;
-    if (s?.isPlaying()) app.api.open(video.id, app.api.time());
-    else s?.start();
   };
   // 全体を少しだけ早く・遅く(目印が無ければ、全体をずらす目印を1つ置く)
   const nudge = (d) => {
@@ -794,7 +704,6 @@ export function useSongMusic({ song, st, setSt, lines, bpm, totalBeats, scrollAp
     return true;
   };
   const setSpeed = (v) => {
-    if (appMode) return;
     setSpeedState(v);
     player.api.setRate(v);
   };
@@ -803,11 +712,6 @@ export function useSongMusic({ song, st, setSt, lines, bpm, totalBeats, scrollAp
     if (mine && speed !== 1) mp.api.setRate(speed);
   }, [mine]);
   const startSync = () => {
-    // YouTube アプリで流しているときは、流している間に歌詞をタップするだけで合う(合わせるモードは要らない)
-    if (appMode) {
-      toast('流している間に、いま歌っている歌詞をタップすると、そこに合います', { ms: 2600 });
-      return;
-    }
     setSyncing(true);
     const s = scrollApi.current;
     if (s && !s.isPlaying()) s.start();
@@ -848,7 +752,7 @@ export function useSongMusic({ song, st, setSt, lines, bpm, totalBeats, scrollAp
           ? { kind: 'busy', text: '歌詞の時刻を調べています…' }
           : syncing
             ? { kind: 'sync', text: timing?.lines ? '曲を流しながら、いま歌っている歌詞をタップ（その場所に合わせます）' : '曲を流しながら、歌い出した行をタップ（何か所か押すと、その時刻を覚えます）', action: 'syncEnd' }
-            : !mine && !appMode && yt.ui.blocked
+            : !mine && yt.ui.blocked
               ? { kind: 'warn', text: '動画が始まらないときは、動画の ▶ を押してください（iPhone・iPad は最初の1回だけ必要です）' }
               : !mine && video?.by === 'auto' && !video.ok
                 ? { kind: 'tip', text: `流す動画:「${video.title || song.title}」${video.channel ? `（${video.channel}）` : ''}`, action: 'confirm' }
@@ -858,8 +762,8 @@ export function useSongMusic({ song, st, setSt, lines, bpm, totalBeats, scrollAp
                   ? { kind: 'warn', text: 'この曲は歌詞の時刻が見つかりませんでした。「合わせる」を押して、歌い出した行をタップすると覚えます', action: 'sync' }
                   : mismatch
                     ? { kind: 'warn', text: `${mine ? '音源' : '動画'}と譜面がずれるときは「合わせる」を押して、いま歌っている歌詞をタップしてください`, action: 'sync' }
-                    : appMode && app.ui.state !== 1
-                      ? { kind: 'tip', text: '歌詞やコードを押すと、YouTube アプリがそこから流れます（Premium で広告なし）。譜面はこちらで進むので、ずれたら、いま歌っている歌詞をタップ' }
+                    : !mine && yt.ui.premium === false && !premHidden
+                      ? { kind: 'warn', text: 'この画面の YouTube に、自分の Premium が届いていないようです（広告が出ることがあります）', action: 'premium' }
                     : tip
                       ? { kind: 'tip', text: mine ? `歌詞やコードを押すと、そこから自分の音源が流れます${semis ? `（キー ${signed(semis)} の高さで）` : ''}` : '歌詞やコードを押すと、そこから曲が流れます' }
                       : null;
@@ -877,19 +781,18 @@ export function useSongMusic({ song, st, setSt, lines, bpm, totalBeats, scrollAp
       yt,
       player,
       mine,
-      appMode,
-      onOpenApp: openApp,
       onOk: okVideo,
       ownName: mine ? own.own.name : '',
       semis,
       video,
-      mode: appMode ? 'hidden' : !mine && yt.ui.blocked && mode === 'hidden' ? 'small' : mode,
+      mode: !mine && yt.ui.blocked && mode === 'hidden' ? 'small' : mode,
       setMode,
       speed,
       setSpeed,
       status,
       onSync: startSync,
       onSyncEnd: () => setSyncing(false),
+      onPremHide: () => setPrefs({ ytPremHideAt: Date.now() }),
     },
     panel: {
       video,
@@ -911,11 +814,6 @@ export function useSongMusic({ song, st, setSt, lines, bpm, totalBeats, scrollAp
       mode,
       setMode,
       src: timing?.lines ? timing.src : null,
-      appMode,
-      setAppMode: (v) => {
-        scrollApi.current?.stop();
-        setPrefs({ ytApp: v });
-      },
     },
   };
 }
@@ -1016,14 +914,14 @@ function VideoBox({ yt, video, mode, setMode }) {
   </div>`;
 }
 
-export function MusicDock({ yt, player, mine, appMode, onOpenApp, onOk, semis, video, mode, setMode, speed, setSpeed, status, onSync, onSyncEnd, onPanel, onPickOwn, onRetryOwn, onKey }) {
+export function MusicDock({ yt, player, mine, onOk, semis, video, mode, setMode, speed, setSpeed, status, onSync, onSyncEnd, onPremHide, onPanel, onPickOwn, onRetryOwn, onKey }) {
   const [time, setTime] = useState({ t: 0, d: 0 });
+  const [help, setHelp] = useState(false);
   useEffect(() => {
     const id = setInterval(() => setTime({ t: player.api.time(), d: player.api.duration() || video?.dur || 0 }), 250);
     return () => clearInterval(id);
   }, [video?.id, mine]);
   const can = mine ? player.ui.ready : !!video;
-  const canSeek = can && !appMode; // YouTube アプリで流しているときは、こちらから位置を動かせない
   const act =
     status?.action === 'sync'
       ? html`<button className="btn btn-sm btn-primary" onClick=${onSync}>合わせる</button>`
@@ -1037,29 +935,112 @@ export function MusicDock({ yt, player, mine, appMode, onOpenApp, onOk, semis, v
             ? html`<button className="btn btn-sm btn-primary" onClick=${onPickOwn}>ファイルを選ぶ</button>`
             : status?.action === 'retryOwn'
               ? html`<button className="btn btn-sm btn-primary" onClick=${onRetryOwn}>もう一度</button>`
-              : null;
+              : status?.action === 'premium'
+                ? html`<span className="yt-confirm"><button className="btn btn-sm btn-primary" onClick=${() => setHelp(true)}>直し方</button><button className="btn btn-sm" onClick=${onPremHide}>あとで</button></span>`
+                : null;
   return html`<${React.Fragment}>
-    ${mine || appMode ? null : html`<${VideoBox} yt=${yt} video=${video} mode=${mode} setMode=${setMode} />`}
+    ${mine ? null : html`<${VideoBox} yt=${yt} video=${video} mode=${mode} setMode=${setMode} />`}
+    ${mine ? null : html`<${PremiumHelp} open=${help} onClose=${() => setHelp(false)} premium=${yt.ui.premium} />`}
     <div className="rec-dock yt-dock">
       ${status ? html`<div className=${cx('yt-status', 'is-' + status.kind)} role="status"><span>${status.text}</span>${act}</div>` : null}
       <div className="rec-row">
         ${mine ? html`<span className="own-badge" title="自分の音源（広告なし）" aria-label="自分の音源で流しています"><${Icon} name="music" size=${15} /></span>` : null}
+        ${!mine && yt.ui.premium
+          ? html`<button className="prem-badge" onClick=${() => setHelp(true)} title="自分の YouTube Premium で流れています（広告なし）" aria-label="自分の YouTube Premium で流れています（広告なし）">Premium</button>`
+          : null}
         <span className="rec-time">${mmss(time.t)}</span>
-        <input type="range" className="rec-seek" min="0" max=${time.d || 0} step="0.5" value=${Math.min(time.t, time.d || 0)} disabled=${!canSeek} onInput=${(e) => player.api.seek(Number(e.target.value))} aria-label="曲の再生位置" />
+        <input type="range" className="rec-seek" min="0" max=${time.d || 0} step="0.5" value=${Math.min(time.t, time.d || 0)} disabled=${!can} onInput=${(e) => player.api.seek(Number(e.target.value))} aria-label="曲の再生位置" />
         <span className="rec-time">${mmss(time.d)}</span>
         ${mine && semis
           ? html`<button className="chip chip-sm rec-speed is-on" onClick=${onKey} aria-label=${`キー ${signed(semis)} の高さで流しています（押すとキーを変える）`}>${signed(semis)}</button>`
           : null}
-        <${SpeedChip} speed=${speed} setSpeed=${setSpeed} rates=${mine ? OWN_RATES : YT_RATES} prefKey=${mine ? 'lastRateOwn' : 'lastRate'} fallback=${mine ? 0.7 : 0.75} disabled=${!canSeek} />
-        ${appMode && video
-          ? html`<button className="chip chip-sm yt-app-btn" onClick=${onOpenApp} aria-label="YouTube アプリをいまの位置で開く（広告なし）" title="YouTube アプリをいまの位置で開く">YouTube</button>`
-          : null}
-        ${!mine && !appMode && video && mode === 'hidden'
+        <${SpeedChip} speed=${speed} setSpeed=${setSpeed} rates=${mine ? OWN_RATES : YT_RATES} prefKey=${mine ? 'lastRateOwn' : 'lastRate'} fallback=${mine ? 0.7 : 0.75} disabled=${!can} />
+        ${!mine && video && mode === 'hidden'
           ? html`<button className="icon-btn rec-mini" onClick=${() => setMode('small')} aria-label="動画を出す"><${Icon} name="video" size=${18} /></button>`
           : null}
       </div>
     </div>
   </${React.Fragment}>`;
+}
+
+// ---------------------------------------------------------------- 自分の YouTube Premium を、この画面の動画に効かせる
+//
+// 埋め込んだ YouTube は、その枠に youtube.com のログイン(Cookie)が届いたときだけ「自分の YouTube(Premium)」になる(2026-12-14 に調べた結果)。
+//  - パソコンの Chrome: よそのサイトの Cookie を通すので、youtube.com にログインしていれば届く(実際に確かめた)
+//  - iPhone・iPad の Safari のタブ: 「サイト越えトラッキングを防ぐ」をオフ＋Safari で youtube.com にログインすれば届く見込み
+//  - iPhone・iPad のホーム画面アプリ: Safari とログインの置き場が別で、設定をオフにしても届かないという報告が多い(実機で要確認)
+// youtube.com への普通のリンクは iPhone では YouTube アプリが横取りする(さっき YouTube アプリへ飛んだ原因)。?noapp=1 を付けるとブラウザのまま開く
+
+const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+const isStandalone = () => window.matchMedia?.('(display-mode: standalone)').matches || !!navigator.standalone;
+const YT_LOGIN = 'https://www.youtube.com/?noapp=1';
+const CHECK_PAGE = './premium.html';
+
+// premium: true(効いている) | false(届いていない) | null(まだ分からない。曲を流すと分かる)
+export function PremiumHelp({ open, onClose, premium = null }) {
+  const where = deviceLabel();
+  const seen = getPrefs().ytPremSeen;
+  const now = premium ?? (seen && seen.where === where ? seen.ok : null);
+  const ios = isIOS();
+  const app = isStandalone();
+  const appUrl = new URL('./', location.href).href;
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(appUrl);
+      toast('ひきがたりの住所をコピーしました。Safari の住所の欄に貼ってください');
+    } catch {
+      prompt('この住所を Safari に貼ってください', appUrl);
+    }
+  };
+  return html`<${Sheet} open=${open} onClose=${onClose} title="YouTube Premium（広告なし）">
+    ${now === true
+      ? html`<p className="prem-now">この画面の YouTube は、自分の Premium で流れています（広告なし）</p>`
+      : now === false
+        ? html`<p className="prem-now is-bad">この画面の YouTube に、自分の Premium が届いていないようです（広告が出ることがあります）</p>`
+        : html`<p className="prem-now">曲を流すと、Premium が届いているかがここに出ます</p>`}
+    <p className="panel-note">いまの開き方: <b>${where}</b></p>
+    <p className="panel-lead">譜面の上の動画は、YouTube を<b>この画面に埋め込んで</b>います。埋め込んだ YouTube に、自分の YouTube のログイン（Premium）が届けば広告は出ません。歌詞やコードを押すとその場所へ飛ぶ使い方は、そのままです。</p>
+    ${ios && app
+      ? html`<div className="panel-field">
+          <div className="panel-field-label">ホーム画面のアプリで使っているとき</div>
+          <p className="panel-note">iPhone・iPad では、ホーム画面のアプリは Safari とログインの置き場が別で、埋め込んだ YouTube にログインが届かないことが多いです。<b>いちばん確実なのは、Safari のタブでひきがたりを使う方法</b>です。</p>
+          <ol className="prem-steps">
+            <li>設定アプリ → <b>アプリ</b> → <b>Safari</b> → 「<b>サイト越えトラッキングを防ぐ</b>」をオフ</li>
+            <li>下の「Safari で開く」で、ひきがたりを Safari で開く（開かなければ「住所をコピー」して Safari に貼る）</li>
+            <li>Safari のひきがたりで<b>合言葉</b>を入れる（ホーム画面のアプリとは保存場所が別なので、最初の1回だけ。曲や設定はそのまま戻ります）</li>
+            <li>Safari で youtube.com に Premium のアカウントでログインしておく（ひきがたりの「設定 → YouTube Premium → くわしく」の「YouTube にログイン」から）</li>
+            <li>曲を流して、下の欄に「<b>Premium</b>」と出れば完了</li>
+          </ol>
+          <div className="row-gap">
+            <a className="btn btn-primary" href=${'x-safari-' + appUrl}>Safari で開く</a>
+            <button className="btn" onClick=${copy}>住所をコピー</button>
+          </div>
+          <p className="panel-note">ホーム画面から Safari のタブで開くアイコンも作れます（iOS 26 から）: Safari でひきがたりを開く → 共有 → 「ホーム画面に追加」→ 「<b>Web アプリとして開く</b>」をオフ → 追加。</p>
+          <p className="panel-note">ホーム画面のアプリのまま試すなら: 1 の設定をオフにしたうえで <a href=${YT_LOGIN} target="_blank" rel="noopener">YouTube にログイン</a> を押してログインし、開いた画面を閉じてから曲を流してください。「Premium」と出れば、このまま使えます。</p>
+        </div>`
+      : ios
+        ? html`<div className="panel-field">
+            <div className="panel-field-label">iPhone・iPad の Safari でのやり方</div>
+            <ol className="prem-steps">
+              <li>設定アプリ → <b>アプリ</b> → <b>Safari</b> → 「<b>サイト越えトラッキングを防ぐ</b>」をオフ</li>
+              <li>下の「YouTube にログイン」で、Premium のアカウントでログインする（Safari のまま開きます。右上が自分のアカウントになっていれば、もう済んでいます）</li>
+              <li>このタブに戻って読み込み直し、曲を流す。下の欄に「<b>Premium</b>」と出れば完了</li>
+            </ol>
+            <div className="row-gap"><a className="btn btn-primary" href=${YT_LOGIN} target="_blank" rel="noopener">YouTube にログイン</a></div>
+            <p className="panel-note">ホーム画面から このタブの開き方でひきがたりを開くには（iOS 26 から）: 共有 → 「ホーム画面に追加」→ 「<b>Web アプリとして開く</b>」をオフ → 追加。</p>
+          </div>`
+        : html`<div className="panel-field">
+            <div className="panel-field-label">この端末でのやり方</div>
+            <ol className="prem-steps">
+              <li>このブラウザで <a href=${YT_LOGIN} target="_blank" rel="noopener">youtube.com</a> を開き、Premium のアカウントでログインしておく</li>
+              <li>この画面に戻って、曲を流す。下の欄に「<b>Premium</b>」と出れば完了</li>
+            </ol>
+            <p className="panel-note">それでも届かないときは、ブラウザで youtube.com の Cookie を許可してください（Chrome: 設定 → プライバシーとセキュリティ → サードパーティ Cookie → 「サードパーティ Cookie の使用を許可するサイト」に [*.]youtube.com を足す）。</p>
+          </div>`}
+    <div className="row-gap"><a className="btn" href=${CHECK_PAGE}>確認ページで確かめる</a></div>
+    <p className="panel-note">確認ページは合言葉なしで、いまの開き方のまま調べられます（流している曲は止まります。「ひきがたりに戻る」で元の画面へ）。</p>
+    <p className="panel-note">${ios ? '「サイト越えトラッキングを防ぐ」をオフにすると、ほかのサイトでも広告会社にサイトをまたいで追われやすくなります。' : ''}設定を変えたくないときは、自分の音源（「曲」→ 音源ファイルを選ぶ）なら広告なしで、歌詞を押して飛ぶのも同じように使えます。広告そのものをアプリで消したり飛ばしたりすることは、YouTube の決まりでできません。Premium Lite の場合、音楽の動画には広告が出ます。</p>
+  </${Sheet}>`;
 }
 
 // ---------------------------------------------------------------- 設定のパネル
@@ -1075,7 +1056,21 @@ function ownWhere(own) {
   return 'この端末だけ';
 }
 
-export function MusicPanel({ open, onClose, video, mine, own, setSource, onPickOwn, cands, loadCands, pick, pickUrl, pts, nudge, hasTiming, anchors, resetFix, onSync, speed, setSpeed, mode, setMode, src, onOff, onApple, appMode, setAppMode }) {
+// 曲と合わせるのパネルの下: Premium の効き具合と直し方への入口
+function PremiumLine() {
+  const [open, setOpen] = useState(false);
+  const seen = getPrefs().ytPremSeen;
+  const ok = seen && seen.where === deviceLabel() ? seen.ok : null;
+  return html`<div className="menu-group">
+    <button className="menu-item" onClick=${() => setOpen(true)}>
+      <${Icon} name="video" />
+      <span className="menu-item-text">YouTube Premium（広告なし）<small>${ok === true ? 'この端末では、自分の Premium で流れています' : ok === false ? 'この端末では届いていないようです。直し方を見る' : '動画に自分の Premium を効かせて、広告なしで流す'}</small></span>
+    </button>
+    <${PremiumHelp} open=${open} onClose=${() => setOpen(false)} />
+  </div>`;
+}
+
+export function MusicPanel({ open, onClose, video, mine, own, setSource, onPickOwn, cands, loadCands, pick, pickUrl, pts, nudge, hasTiming, anchors, resetFix, onSync, speed, setSpeed, mode, setMode, src, onOff, onApple }) {
   const [url, setUrl] = useState('');
   useEffect(() => {
     if (open && !mine) loadCands();
@@ -1148,40 +1143,17 @@ export function MusicPanel({ open, onClose, video, mine, own, setSource, onPickO
       </p>
     </div>
 
-    ${appMode && !mine ? null : html`<div className="panel-field">
+    <div className="panel-field">
       <div className="panel-field-label">曲の速さ（音程はそのまま）</div>
       <${Segmented} label="曲の速さ" value=${speed} onChange=${(v) => { if (v !== 1) setPrefs({ [mine ? 'lastRateOwn' : 'lastRate']: v }); setSpeed(v); }} options=${(RATES.includes(speed) ? RATES : [...RATES, speed]).map((v) => ({ value: v, label: v === 1 ? 'そのまま' : `${v}×` }))} />
-    </div>`}
+    </div>
     ${mine
-      ? null
-      : html`<div className="panel-field">
-          <div className="panel-field-label">YouTube の流し方</div>
-          <${Segmented}
-            label="YouTube の流し方"
-            value=${appMode ? 'app' : 'embed'}
-            onChange=${(v) => setAppMode(v === 'app')}
-            options=${[
-              { value: 'app', label: 'YouTube アプリで（広告なし）' },
-              { value: 'embed', label: 'この画面の中で' },
-            ]}
-          />
-          <p className="panel-note">
-            ${appMode
-              ? html`歌詞を押すと <b>YouTube アプリ本体</b>がそこから流れます。アプリ本体なので <b>Premium が効いて広告なし</b>・裏でも流れます。譜面はひきがたりが時計で進めるので、ひきがたりに戻って弾いてください（YouTube のミニ画面を残すと見やすいです）。<b>ずれたら、いま歌っている歌詞をタップ</b>すれば合います（開いてすぐの直しから、次からの待ち時間も覚えます）。YouTube 側で止めたときは、ひきがたりも ■ で止めてください。`
-              : html`動画をこの画面に埋め込んで流します。譜面と動画がぴったり連動しますが、iPhone・iPad では YouTube のログインが埋め込みに届かないので、<b>Premium でも広告が出ます</b>。`}
-          </p>
-        </div>`}
-    ${mine || appMode
       ? null
       : html`<${React.Fragment}>
           <div className="panel-field">
             <div className="panel-field-label">動画の窓</div>
             <${Segmented} label="動画の窓" value=${mode} onChange=${setMode} options=${[{ value: 'small', label: '小さく' }, { value: 'big', label: '大きく' }, { value: 'hidden', label: 'しまう（音だけ）' }]} />
           </div>
-          </${React.Fragment}>`}
-    ${mine
-      ? null
-      : html`<${React.Fragment}>
           ${video
             ? html`<div className="yt-now">
                 <img src=${thumb(video.id)} alt="" width="96" height="54" />
@@ -1211,8 +1183,6 @@ export function MusicPanel({ open, onClose, video, mine, own, setSource, onPickO
     </div>
     ${mine
       ? null
-      : appMode
-        ? null
-        : html`<p className="panel-note">埋め込みの広告は、アプリからは消せません（YouTube の決まり）。広告なしにしたいときは、上の「YouTube の流し方」を「YouTube アプリで」にしてください（Premium が効きます）。</p>`}
+      : html`<${PremiumLine} />`}
   </${Sheet}>`;
 }
