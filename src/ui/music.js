@@ -329,6 +329,90 @@ export function useYouTube(videoId, on = {}) {
   return { setHost, ui, api: api.current };
 }
 
+// ---------------------------------------------------------------- YouTube アプリで流す(広告なし)
+//
+// アプリの中に埋め込んだ動画は「よそのサイトの中の YouTube」なので、iPhone・iPad では YouTube のログイン(Premium)が
+// 届かず、広告が出る。そこで音は YouTube アプリ本体(Premium が効く。広告なし・裏で流せる)で流し、
+// ひきがたりは自分の時計で譜面を進める。ずれたら、いま歌っている歌詞を1回タップすれば合う。
+//
+// 開いてから曲が鳴り始めるまでの待ち時間(アプリの切り替え＋読み込み)は端末ごとに違うので、
+// 開いた直後にタップで直したぶんから少しずつ覚える(prefs.ytAppDelay)
+const APP_DELAY = 2.5;
+export const ytAppUrl = (id, sec) => `https://www.youtube.com/watch?v=${id}${sec >= 1 ? `&t=${Math.floor(sec)}s` : ''}`;
+
+function useAppClock(dur) {
+  const r = useRef({ playing: false, base: 0, at: 0, pend: 0, openedAt: 0 }).current;
+  const [state, setState] = useState(5);
+  const dref = useRef(dur);
+  dref.current = dur;
+  const api = useRef(null);
+  if (!api.current) {
+    const now = () => performance.now();
+    api.current = {
+      time: () => (r.playing ? r.base + Math.max(0, now() - r.at) / 1000 : r.base),
+      seek(t) {
+        r.base = Math.max(0, t);
+        r.at = now();
+      },
+      play() {
+        if (r.playing) return;
+        // YouTube を開いた直後は、曲が鳴り始めるまで時計を止めておく
+        r.at = now() + r.pend * 1000;
+        r.pend = 0;
+        r.playing = true;
+        setState(1);
+      },
+      pause() {
+        if (!r.playing) return;
+        r.base = api.current.time();
+        r.playing = false;
+        r.pend = 0;
+        setState(2);
+      },
+      ended: () => !!dref.current && api.current.time() >= dref.current - 0.2,
+      duration: () => dref.current || 0,
+      title: () => '',
+      setRate() {},
+      playing: () => r.playing,
+      pending: () => r.pend > 0,
+      // YouTube アプリをその時刻(動画の秒)で開く。押した指の動きの中で呼ぶこと(でないと開けない)
+      open(id, sec) {
+        const s = Math.max(0, Math.floor(sec));
+        const a = document.createElement('a');
+        a.href = ytAppUrl(id, s);
+        a.target = '_blank';
+        a.rel = 'noopener';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        r.pend = Math.max(0.3, Math.min(6, Number(getPrefs().ytAppDelay) || APP_DELAY));
+        r.openedAt = now();
+        // 流している途中で開き直したときは、その場で時計を合わせる
+        if (r.playing) {
+          r.base = s;
+          r.at = now() + r.pend * 1000;
+          r.pend = 0;
+        }
+        return s;
+      },
+      // タップで「いまここ」に合わせた。開いてすぐ(20秒以内)の直しは、待ち時間の見積もりにも反映する
+      setNow(t) {
+        const diff = t - api.current.time(); // + なら時計が遅れていた
+        r.base = Math.max(0, t);
+        r.at = now();
+        if (r.openedAt && now() - r.openedAt < 20000 && Math.abs(diff) < 2) {
+          const old = Number(getPrefs().ytAppDelay) || APP_DELAY;
+          const est = Math.max(0.3, Math.min(6, old - diff));
+          setPrefs({ ytAppDelay: Math.round((old * 0.5 + est * 0.5) * 10) / 10 });
+        }
+        r.openedAt = 0;
+        return diff;
+      },
+    };
+  }
+  return { ui: { ready: true, state, blocked: false, error: null }, api: api.current };
+}
+
 // ---------------------------------------------------------------- 譜面の行と曲の時刻を結びつける
 
 // 戻り値: { base: 'yt' | 'album', vid, src, lines, hit, act: 原曲で歌っている区間(自分の歌の録音を合わせるときの見本) } か { none: true, soft: 通信できなかった }
@@ -411,6 +495,9 @@ export function useSongMusic({ song, st, setSt, lines, bpm, totalBeats, scrollAp
   // 自分の音源があれば、それを流す(YouTube にしたいときは settings.musicSrc = 'yt')
   const mine = !!own?.own && st.musicSrc !== 'yt';
   const video = !mine && st.yt?.id ? st.yt : null;
+  // YouTube アプリで流す(広告なし)。決めていなければ「Premium に入っている」に合わせる
+  const [prefs] = usePrefs();
+  const appMode = !mine && (prefs.ytApp ?? !!prefs.ytPremium);
   // 動画(音源)ごとの合わせ込み: pts = 「譜面の時刻 t のところは、動画では off 秒ずれている」の目印(歌に合わせるで作る)。
   // 1か所なら全体を同じだけずらし、何か所かあれば、あいだはなめらかにつなぐ(前奏や間奏の長さが違う動画・テンポの揺れる曲でも合う)
   const fixKey = mine ? 'own:' + own.own.fp : video ? video.id : null;
@@ -442,7 +529,7 @@ export function useSongMusic({ song, st, setSt, lines, bpm, totalBeats, scrollAp
   const bad = useRef(new Set()); // この端末で流せなかった動画
   const live = useRef({});
 
-  const yt = useYouTube(on && !mine ? video?.id : null, {
+  const yt = useYouTube(on && !mine && !appMode ? video?.id : null, {
     onPlay: () => {
       const s = scrollApi.current;
       if (s && !s.isPlaying()) s.start();
@@ -471,7 +558,8 @@ export function useSongMusic({ song, st, setSt, lines, bpm, totalBeats, scrollAp
 
   // 自分の音源(流し終わったら譜面も止める)
   const mp = useOwnPlayer(on && mine ? own.rec : null, { semis, voice, onEnd: () => scrollApi.current?.stop() });
-  const player = mine ? mp : yt;
+  const app = useAppClock(video?.dur || (song.durationMs ? song.durationMs / 1000 : 0));
+  const player = mine ? mp : appMode ? app : yt;
 
   // 譜面の行 ↔ 曲の時刻。作ったものは手元に置いておき、譜面が変わったら作り直す。
   // 自分の音源は原曲(アルバム)の音なので、時刻つき歌詞(原曲の時刻)を先に探す
@@ -543,7 +631,7 @@ export function useSongMusic({ song, st, setSt, lines, bpm, totalBeats, scrollAp
 
   // リンクで選んだ動画などは、流れ始めてから長さと題名が分かる
   useEffect(() => {
-    if (!on || !video || yt.ui.state !== 1) return;
+    if (!on || !video || appMode || yt.ui.state !== 1) return;
     const d = Math.round(yt.api.duration());
     const title = yt.api.title();
     const patch = {};
@@ -577,9 +665,16 @@ export function useSongMusic({ song, st, setSt, lines, bpm, totalBeats, scrollAp
   // 曲の前の映像だけの場面のあいだ、譜面は1行目で待つ。自分の音源(原曲そのもの)と、ほかの動画では 0
   const intro = !mine && timing?.base === 'yt' && timing.offset && video?.id === timing.vid ? timing.offset : 0;
   const songTime = () => pa.time() - intro;
+  // YouTube アプリで流すとき: ▶ を押したら、いまの位置で YouTube アプリを開く(歌詞を押して開いた直後は開き直さない)
+  const play = appMode
+    ? () => {
+        if (!app.api.pending() && video) app.api.seek(app.api.open(video.id, app.api.time()));
+        app.api.play();
+      }
+    : pa.play;
   const clock =
     on && ready
-      ? { time: songTime, seekTime: (t) => pa.seek(t + intro), play: pa.play, pause: pa.pause, ended: pa.ended, duration: () => (pa.duration() || dur) - intro, anchors, bps, sync: syncing }
+      ? { time: songTime, seekTime: (t) => pa.seek(t + intro), play, pause: pa.pause, ended: pa.ended, duration: () => (pa.duration() || dur) - intro, anchors, bps, sync: syncing }
       : null;
 
   const nextT = (i) => {
@@ -630,7 +725,36 @@ export function useSongMusic({ song, st, setSt, lines, bpm, totalBeats, scrollAp
       setTip(false);
       setPrefs({ musicTapSeen: true });
     }
+    if (appMode) {
+      // 流している間に押した = 「いま歌っているのはここ」。YouTube アプリはそのまま、譜面の時計だけ合わせる
+      if (s?.isPlaying()) {
+        const at = t != null ? t + offAt(t) : clockAtBeat(beat);
+        app.api.setNow(at + intro + REACT);
+        toast('ここに合わせました', { ms: 1100 });
+        return;
+      }
+      // 止まっているときに押した = そこから YouTube アプリで流す(秒は切り捨てで開くので、譜面もその秒から)
+      const want = t != null ? Math.max(0, t + offAt(t) - (opt.lead ?? LEAD)) : clockAtBeat(beat);
+      const sec = app.api.open(video.id, want + intro);
+      s?.playFrom({ beat, time: sec - intro });
+      return;
+    }
     s?.playFrom({ beat, time: t != null ? Math.max(0, t + offAt(t) - (opt.lead ?? LEAD)) : null });
+  };
+  // 時刻の分からない行を押したとき: 拍から曲の時刻を見積もる(目印のあいだをつなぐ)
+  const clockAtBeat = (beat) => {
+    const st0 = scrollApi.current?.starts || [];
+    const i = Math.max(0, st0.findIndex((b, k) => b <= beat && (st0[k + 1] == null || st0[k + 1] > beat)));
+    const before = [...anchors].reverse().find((a) => a.line <= i);
+    if (before) return before.t + ((beat - (st0[before.line] || 0)) / (bps || 1));
+    return beat / (bps || 1);
+  };
+  // YouTube アプリをいまの位置で開き直す(止めていたのを流し直す・アプリを閉じてしまったとき)
+  const openApp = () => {
+    if (!video) return;
+    const s = scrollApi.current;
+    if (s?.isPlaying()) app.api.open(video.id, app.api.time());
+    else s?.start();
   };
   // 全体を少しだけ早く・遅く(目印が無ければ、全体をずらす目印を1つ置く)
   const nudge = (d) => {
@@ -670,6 +794,7 @@ export function useSongMusic({ song, st, setSt, lines, bpm, totalBeats, scrollAp
     return true;
   };
   const setSpeed = (v) => {
+    if (appMode) return;
     setSpeedState(v);
     player.api.setRate(v);
   };
@@ -678,6 +803,11 @@ export function useSongMusic({ song, st, setSt, lines, bpm, totalBeats, scrollAp
     if (mine && speed !== 1) mp.api.setRate(speed);
   }, [mine]);
   const startSync = () => {
+    // YouTube アプリで流しているときは、流している間に歌詞をタップするだけで合う(合わせるモードは要らない)
+    if (appMode) {
+      toast('流している間に、いま歌っている歌詞をタップすると、そこに合います', { ms: 2600 });
+      return;
+    }
     setSyncing(true);
     const s = scrollApi.current;
     if (s && !s.isPlaying()) s.start();
@@ -718,7 +848,7 @@ export function useSongMusic({ song, st, setSt, lines, bpm, totalBeats, scrollAp
           ? { kind: 'busy', text: '歌詞の時刻を調べています…' }
           : syncing
             ? { kind: 'sync', text: timing?.lines ? '曲を流しながら、いま歌っている歌詞をタップ（その場所に合わせます）' : '曲を流しながら、歌い出した行をタップ（何か所か押すと、その時刻を覚えます）', action: 'syncEnd' }
-            : !mine && yt.ui.blocked
+            : !mine && !appMode && yt.ui.blocked
               ? { kind: 'warn', text: '動画が始まらないときは、動画の ▶ を押してください（iPhone・iPad は最初の1回だけ必要です）' }
               : !mine && video?.by === 'auto' && !video.ok
                 ? { kind: 'tip', text: `流す動画:「${video.title || song.title}」${video.channel ? `（${video.channel}）` : ''}`, action: 'confirm' }
@@ -728,6 +858,8 @@ export function useSongMusic({ song, st, setSt, lines, bpm, totalBeats, scrollAp
                   ? { kind: 'warn', text: 'この曲は歌詞の時刻が見つかりませんでした。「合わせる」を押して、歌い出した行をタップすると覚えます', action: 'sync' }
                   : mismatch
                     ? { kind: 'warn', text: `${mine ? '音源' : '動画'}と譜面がずれるときは「合わせる」を押して、いま歌っている歌詞をタップしてください`, action: 'sync' }
+                    : appMode && app.ui.state !== 1
+                      ? { kind: 'tip', text: '歌詞やコードを押すと、YouTube アプリがそこから流れます（Premium で広告なし）。譜面はこちらで進むので、ずれたら、いま歌っている歌詞をタップ' }
                     : tip
                       ? { kind: 'tip', text: mine ? `歌詞やコードを押すと、そこから自分の音源が流れます${semis ? `（キー ${signed(semis)} の高さで）` : ''}` : '歌詞やコードを押すと、そこから曲が流れます' }
                       : null;
@@ -745,11 +877,13 @@ export function useSongMusic({ song, st, setSt, lines, bpm, totalBeats, scrollAp
       yt,
       player,
       mine,
+      appMode,
+      onOpenApp: openApp,
       onOk: okVideo,
       ownName: mine ? own.own.name : '',
       semis,
       video,
-      mode: !mine && yt.ui.blocked && mode === 'hidden' ? 'small' : mode,
+      mode: appMode ? 'hidden' : !mine && yt.ui.blocked && mode === 'hidden' ? 'small' : mode,
       setMode,
       speed,
       setSpeed,
@@ -777,6 +911,11 @@ export function useSongMusic({ song, st, setSt, lines, bpm, totalBeats, scrollAp
       mode,
       setMode,
       src: timing?.lines ? timing.src : null,
+      appMode,
+      setAppMode: (v) => {
+        scrollApi.current?.stop();
+        setPrefs({ ytApp: v });
+      },
     },
   };
 }
@@ -877,13 +1016,14 @@ function VideoBox({ yt, video, mode, setMode }) {
   </div>`;
 }
 
-export function MusicDock({ yt, player, mine, onOk, semis, video, mode, setMode, speed, setSpeed, status, onSync, onSyncEnd, onPanel, onPickOwn, onRetryOwn, onKey }) {
+export function MusicDock({ yt, player, mine, appMode, onOpenApp, onOk, semis, video, mode, setMode, speed, setSpeed, status, onSync, onSyncEnd, onPanel, onPickOwn, onRetryOwn, onKey }) {
   const [time, setTime] = useState({ t: 0, d: 0 });
   useEffect(() => {
     const id = setInterval(() => setTime({ t: player.api.time(), d: player.api.duration() || video?.dur || 0 }), 250);
     return () => clearInterval(id);
   }, [video?.id, mine]);
   const can = mine ? player.ui.ready : !!video;
+  const canSeek = can && !appMode; // YouTube アプリで流しているときは、こちらから位置を動かせない
   const act =
     status?.action === 'sync'
       ? html`<button className="btn btn-sm btn-primary" onClick=${onSync}>合わせる</button>`
@@ -899,19 +1039,22 @@ export function MusicDock({ yt, player, mine, onOk, semis, video, mode, setMode,
               ? html`<button className="btn btn-sm btn-primary" onClick=${onRetryOwn}>もう一度</button>`
               : null;
   return html`<${React.Fragment}>
-    ${mine ? null : html`<${VideoBox} yt=${yt} video=${video} mode=${mode} setMode=${setMode} />`}
+    ${mine || appMode ? null : html`<${VideoBox} yt=${yt} video=${video} mode=${mode} setMode=${setMode} />`}
     <div className="rec-dock yt-dock">
       ${status ? html`<div className=${cx('yt-status', 'is-' + status.kind)} role="status"><span>${status.text}</span>${act}</div>` : null}
       <div className="rec-row">
         ${mine ? html`<span className="own-badge" title="自分の音源（広告なし）" aria-label="自分の音源で流しています"><${Icon} name="music" size=${15} /></span>` : null}
         <span className="rec-time">${mmss(time.t)}</span>
-        <input type="range" className="rec-seek" min="0" max=${time.d || 0} step="0.5" value=${Math.min(time.t, time.d || 0)} disabled=${!can} onInput=${(e) => player.api.seek(Number(e.target.value))} aria-label="曲の再生位置" />
+        <input type="range" className="rec-seek" min="0" max=${time.d || 0} step="0.5" value=${Math.min(time.t, time.d || 0)} disabled=${!canSeek} onInput=${(e) => player.api.seek(Number(e.target.value))} aria-label="曲の再生位置" />
         <span className="rec-time">${mmss(time.d)}</span>
         ${mine && semis
           ? html`<button className="chip chip-sm rec-speed is-on" onClick=${onKey} aria-label=${`キー ${signed(semis)} の高さで流しています（押すとキーを変える）`}>${signed(semis)}</button>`
           : null}
-        <${SpeedChip} speed=${speed} setSpeed=${setSpeed} rates=${mine ? OWN_RATES : YT_RATES} prefKey=${mine ? 'lastRateOwn' : 'lastRate'} fallback=${mine ? 0.7 : 0.75} disabled=${!can} />
-        ${!mine && video && mode === 'hidden'
+        <${SpeedChip} speed=${speed} setSpeed=${setSpeed} rates=${mine ? OWN_RATES : YT_RATES} prefKey=${mine ? 'lastRateOwn' : 'lastRate'} fallback=${mine ? 0.7 : 0.75} disabled=${!canSeek} />
+        ${appMode && video
+          ? html`<button className="chip chip-sm yt-app-btn" onClick=${onOpenApp} aria-label="YouTube アプリをいまの位置で開く（広告なし）" title="YouTube アプリをいまの位置で開く">YouTube</button>`
+          : null}
+        ${!mine && !appMode && video && mode === 'hidden'
           ? html`<button className="icon-btn rec-mini" onClick=${() => setMode('small')} aria-label="動画を出す"><${Icon} name="video" size=${18} /></button>`
           : null}
       </div>
@@ -932,7 +1075,7 @@ function ownWhere(own) {
   return 'この端末だけ';
 }
 
-export function MusicPanel({ open, onClose, video, mine, own, setSource, onPickOwn, cands, loadCands, pick, pickUrl, pts, nudge, hasTiming, anchors, resetFix, onSync, speed, setSpeed, mode, setMode, src, onOff, onApple }) {
+export function MusicPanel({ open, onClose, video, mine, own, setSource, onPickOwn, cands, loadCands, pick, pickUrl, pts, nudge, hasTiming, anchors, resetFix, onSync, speed, setSpeed, mode, setMode, src, onOff, onApple, appMode, setAppMode }) {
   const [url, setUrl] = useState('');
   useEffect(() => {
     if (open && !mine) loadCands();
@@ -1005,17 +1148,40 @@ export function MusicPanel({ open, onClose, video, mine, own, setSource, onPickO
       </p>
     </div>
 
-    <div className="panel-field">
+    ${appMode && !mine ? null : html`<div className="panel-field">
       <div className="panel-field-label">曲の速さ（音程はそのまま）</div>
       <${Segmented} label="曲の速さ" value=${speed} onChange=${(v) => { if (v !== 1) setPrefs({ [mine ? 'lastRateOwn' : 'lastRate']: v }); setSpeed(v); }} options=${(RATES.includes(speed) ? RATES : [...RATES, speed]).map((v) => ({ value: v, label: v === 1 ? 'そのまま' : `${v}×` }))} />
-    </div>
+    </div>`}
     ${mine
+      ? null
+      : html`<div className="panel-field">
+          <div className="panel-field-label">YouTube の流し方</div>
+          <${Segmented}
+            label="YouTube の流し方"
+            value=${appMode ? 'app' : 'embed'}
+            onChange=${(v) => setAppMode(v === 'app')}
+            options=${[
+              { value: 'app', label: 'YouTube アプリで（広告なし）' },
+              { value: 'embed', label: 'この画面の中で' },
+            ]}
+          />
+          <p className="panel-note">
+            ${appMode
+              ? html`歌詞を押すと <b>YouTube アプリ本体</b>がそこから流れます。アプリ本体なので <b>Premium が効いて広告なし</b>・裏でも流れます。譜面はひきがたりが時計で進めるので、ひきがたりに戻って弾いてください（YouTube のミニ画面を残すと見やすいです）。<b>ずれたら、いま歌っている歌詞をタップ</b>すれば合います（開いてすぐの直しから、次からの待ち時間も覚えます）。YouTube 側で止めたときは、ひきがたりも ■ で止めてください。`
+              : html`動画をこの画面に埋め込んで流します。譜面と動画がぴったり連動しますが、iPhone・iPad では YouTube のログインが埋め込みに届かないので、<b>Premium でも広告が出ます</b>。`}
+          </p>
+        </div>`}
+    ${mine || appMode
       ? null
       : html`<${React.Fragment}>
           <div className="panel-field">
             <div className="panel-field-label">動画の窓</div>
             <${Segmented} label="動画の窓" value=${mode} onChange=${setMode} options=${[{ value: 'small', label: '小さく' }, { value: 'big', label: '大きく' }, { value: 'hidden', label: 'しまう（音だけ）' }]} />
           </div>
+          </${React.Fragment}>`}
+    ${mine
+      ? null
+      : html`<${React.Fragment}>
           ${video
             ? html`<div className="yt-now">
                 <img src=${thumb(video.id)} alt="" width="96" height="54" />
@@ -1045,6 +1211,8 @@ export function MusicPanel({ open, onClose, video, mine, own, setSource, onPickO
     </div>
     ${mine
       ? null
-      : html`<p className="panel-note">YouTube の広告は、YouTube が動画に入れるものです。消したり飛ばしたりすることは YouTube の決まりで禁じられているので、アプリからはできません（出にくくなる読み込み方にはしています）。広告なしで流したいときは、上の「音源ファイルを選ぶ」で自分の音源を使ってください。</p>`}
+      : appMode
+        ? null
+        : html`<p className="panel-note">埋め込みの広告は、アプリからは消せません（YouTube の決まり）。広告なしにしたいときは、上の「YouTube の流し方」を「YouTube アプリで」にしてください（Premium が効きます）。</p>`}
   </${Sheet}>`;
 }

@@ -35,6 +35,8 @@ export const DEFAULT_PREFS = {
   lastRate: 0.75, // 倍速ボタン: タップで 1× と行き来する速さ(YouTube)
   lastRateOwn: 0.7, // 同じ(自分の音源)
   lastRateRec: 0.8, // 同じ(自分の録音)
+  ytApp: null, // YouTube を YouTube アプリ本体で流す(広告なし。譜面は時計で進める)。null = ytPremium に合わせる
+  ytAppDelay: 2.5, // YouTube アプリを開いてから曲が鳴り始めるまでの秒(タップで直したぶんから覚える)
   ytPremium: false, // YouTube Premium に入っている(動画をふつうの読み込み方にして、アカウントの Premium を効かせる)
 };
 

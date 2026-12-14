@@ -146,7 +146,8 @@ export function Settings() {
         <${Segmented} size="sm" label="歌詞1行の長さ" value=${p.barsPerLine} onChange=${(v) => set({ barsPerLine: v })} options=${[{ value: 0, label: "自動" }, ...[1, 2, 3, 4].map((n) => ({ value: n, label: `${n}小節` }))]} />
       </${Row}>
       <${Switch} label="スタート前に1小節カウント" hint="メトロノームを鳴らしているときだけ、4・3・2・1 と数えてから始まります。鳴らしていないときは、押したらすぐ流れます" checked=${p.countIn} onChange=${(v) => set({ countIn: v })} />
-      <${Switch} label="YouTube Premium に入っている" hint="オン: 原曲の動画を、ログインしている YouTube のアカウントで流します（Premium なら広告が出ません。同じブラウザで youtube.com にログインしておく）。オフ: 広告が出にくい読み込み方" checked=${!!p.ytPremium} onChange=${(v) => set({ ytPremium: v })} />
+      <${Switch} label="YouTube は YouTube アプリで流す（広告なし）" hint="オン: 歌詞を押すと YouTube アプリ本体がそこから流れ、譜面はこちらで進みます（Premium が効くので広告なし。ずれたら、いま歌っている歌詞をタップ）。オフ: この画面に動画を埋め込みます（ぴったり連動しますが、iPhone・iPad では Premium でも広告が出ます）" checked=${!!(p.ytApp ?? p.ytPremium)} onChange=${(v) => set({ ytApp: v })} />
+      <${Switch} label="YouTube Premium に入っている" hint="埋め込みで流すときに、ふつうの読み込み方にします（パソコンの Chrome などで youtube.com にログインしていれば広告が出ません）" checked=${!!p.ytPremium} onChange=${(v) => set({ ytPremium: v })} />
       <${Switch} label="アプリを閉じても曲を流す" hint="原曲の動画を流している途中でホームに戻ったり画面を消したりしても、止めずに流しつづけます（YouTube Premium のアカウントで。端末によっては止まることがあります。自分の音源はいつも流れます）" checked=${p.bgPlay !== false} onChange=${(v) => set({ bgPlay: v })} />
       <${Switch} label="クリック音（メトロノーム）" hint="曲ごとにも切り替えられます" checked=${p.click} onChange=${(v) => set({ click: v })} />
       <${Switch} label="小節線を表示" checked=${p.showBars} onChange=${(v) => set({ showBars: v })} />
