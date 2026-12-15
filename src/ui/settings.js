@@ -13,6 +13,7 @@ import { listStored, removeStored, mbText } from '../lib/mediastore.js';
 import { ownCloud } from './ownaudio.js';
 import { APP_VERSION } from '../config.js';
 import { PremiumHelp } from './music.js';
+import { HOST } from '../lib/host.js';
 const html = htm.bind(React.createElement);
 
 function Section({ title, children }) {
@@ -163,7 +164,7 @@ export function Settings() {
         <${Segmented} size="sm" label="歌詞1行の長さ" value=${p.barsPerLine} onChange=${(v) => set({ barsPerLine: v })} options=${[{ value: 0, label: "自動" }, ...[1, 2, 3, 4].map((n) => ({ value: n, label: `${n}小節` }))]} />
       </${Row}>
       <${Switch} label="スタート前に1小節カウント" hint="メトロノームを鳴らしているときだけ、4・3・2・1 と数えてから始まります。鳴らしていないときは、押したらすぐ流れます" checked=${p.countIn} onChange=${(v) => set({ countIn: v })} />
-      <${PremiumRow} />
+      ${HOST ? null : html`<${PremiumRow} />`}
       <${Switch} label="アプリを閉じても曲を流す" hint="原曲の動画を流している途中でホームに戻ったり画面を消したりしても、止めずに流しつづけます（YouTube Premium のアカウントで。端末によっては止まることがあります。自分の音源はいつも流れます）" checked=${p.bgPlay !== false} onChange=${(v) => set({ bgPlay: v })} />
       <${Switch} label="クリック音（メトロノーム）" hint="曲ごとにも切り替えられます" checked=${p.click} onChange=${(v) => set({ click: v })} />
       <${Switch} label="小節線を表示" checked=${p.showBars} onChange=${(v) => set({ showBars: v })} />

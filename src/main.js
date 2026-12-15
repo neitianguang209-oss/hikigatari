@@ -1,4 +1,5 @@
 // ひきがたり: 入口(画面の切り替え・起動処理)
+import './lib/host.js'; // YouTube のページの中で開いたときは、台本から端末の鍵を受け取ってから起動する
 import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import htm from 'htm';

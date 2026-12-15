@@ -4504,6 +4504,15 @@ body:has(.rec-dock) .toast-host {
   background: color-mix(in srgb, var(--danger) 12%, transparent);
   color: var(--danger);
 }
+.prem-more {
+  margin: 10px 0 4px;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.prem-more summary {
+  cursor: pointer;
+  font-weight: 700;
+}
 
 /* 保存している音(設定) */
 .stored-list {

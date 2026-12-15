@@ -25,7 +25,8 @@ import { parseChord, chordName, pretty, keyName, shiftKey, keyPrefersFlat, solfe
 import { rankCapos, shapeName, easyName, guitarVoicings, standardVoicing, planVoicings, voicingDifficulty, difficultyLabel, fingerSteps, pressTips, nearChords } from '../music/guitar.js';
 import { pianoVoicing, spelledNamer } from '../music/piano.js';
 import { detectModulation } from '../music/modulation.js';
-import { lib, useSong, useLibrary, media, local } from '../lib/store.js';
+import { lib, useSong, useLibrary, media, local, useSyncState } from '../lib/store.js';
+import { HOST } from '../lib/host.js';
 import { neighbors } from '../lib/queue.js';
 import { api } from '../lib/api.js';
 import { usePrefs, getPrefs, setPrefs } from '../lib/prefs.js';
@@ -77,6 +78,7 @@ export async function prefetchFavSheets() {
 
 export function SongPage({ id }) {
   const song = useSong(id);
+  const sync = useSyncState();
   const [state, setState] = useState({ loading: false, error: null });
   const tried = useRef(new Set());
 
@@ -109,10 +111,18 @@ export function SongPage({ id }) {
     if (song && !song.sheet && song.source !== 'manual' && song.source !== 'ear' && !state.loading && !state.error) load();
   }, [song?.source, song?.sourceId, !!song?.sheet]);
 
+  // YouTube のページの中(HOST)は、枠の保存場所に古い曲が残っていることがある。最初の同期が済むまで開かない
+  // (古いまま開いて記録を書くと、古いほうが新しい扱いになって、ほかの端末で直した内容を上書きしてしまう)
+  const waiting = !sync.lastSyncedAt && (sync.status === 'idle' || sync.status === 'syncing') && (HOST || !song);
+
   // 開いた記録(最近ひらいた曲)
   useEffect(() => {
-    if (lib.get(id)) lib.patch(id, (c) => ({ openedAt: Date.now(), openCount: (c.openCount || 0) + 1 }));
-  }, [id]);
+    if (!waiting && lib.get(id)) lib.patch(id, (c) => ({ openedAt: Date.now(), openCount: (c.openCount || 0) + 1 }));
+  }, [id, waiting]);
+
+  // まだ一度も同期していない(この端末の中が空、または YouTube のページの中)→ 届くまで待つ
+  if (waiting)
+    return html`<div className="page page-center"><${Spinner} label="曲を読み込んでいます…" /></div>`;
 
   if (!song || song.deleted)
     return html`<div className="page page-center">

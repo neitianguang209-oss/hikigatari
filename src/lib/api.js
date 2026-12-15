@@ -1,4 +1,6 @@
 // Edge Function 呼び出し
+// host.js を先に読む: YouTube のページの中で開いたときは、台本から端末の鍵を受け取ってから先へ進む
+import { hostSaveKey } from './host.js';
 import { FN_URL } from '../config.js';
 
 const KEY = 'hk.key';
@@ -15,11 +17,13 @@ export const deviceKey = {
     try {
       localStorage.setItem(KEY, k);
     } catch {}
+    hostSaveKey(k);
   },
   clear() {
     try {
       localStorage.removeItem(KEY);
     } catch {}
+    hostSaveKey('');
   },
 };
 

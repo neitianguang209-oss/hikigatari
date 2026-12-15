@@ -85,7 +85,8 @@ export function deviceLabel() {
   else if (/Macintosh/.test(ua)) d = 'Mac';
   let b = '';
   if (standalone) b = 'ホーム画面';
-  else if (/Edg\//.test(ua)) b = 'Edge';
+  else if (/Edg\/|EdgiOS\//.test(ua)) b = 'Edge';
+  else if (/FxiOS\//.test(ua)) b = 'Firefox';
   else if (/CriOS|Chrome\//.test(ua)) b = 'Chrome';
   else if (/Safari\//.test(ua)) b = 'Safari';
   return b ? `${d}（${b}）` : d;
