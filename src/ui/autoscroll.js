@@ -148,6 +148,8 @@ export function useAutoScroll({ scrollRef, lines, bpm, barsPerLine, beatsPerBar,
   const [countdown, setCountdown] = useState(0);
   const [progress, setProgress] = useState(0);
   const [loop, setLoopState] = useState(null); // 区間リピート { from, to }(行の番号)
+  // 曲を流しながら、指で譜面を別の場所へ動かした(曲はそのまま。譜面は追いかけない。行を押すか「いまの場所へ」で戻る)
+  const [detached, setDetachedState] = useState(false);
   const s = useRef({ beat: 0, raf: 0, last: 0, holding: false, idle: 0, expect: null, tops: [], heights: [], countEnd: null, startBeat: 0, lastInt: null, cur: -1, lastProg: 0, clickPhase: 0, loop: null, sched: 0 }).current;
   const live = useRef({});
 
@@ -308,6 +310,35 @@ export function useAutoScroll({ scrollRef, lines, bpm, barsPerLine, beatsPerBar,
     clearTimeout(s.idle);
     s.holding = false;
   };
+  const setDetached = (v) => {
+    if (s.detached === v) return;
+    s.detached = v;
+    setDetachedState(v);
+  };
+  // 譜面を、いま流れている場所へなめらかに戻す
+  const follow = () => {
+    if (!s.detached) return;
+    s.followAt = performance.now();
+    setDetached(false);
+    s.glide = { from: scrollRef.current?.scrollTop ?? 0, t0: performance.now(), ms: 600 };
+  };
+
+  // 画面を閉じている・ほかのアプリに移っているあいだは画面の書きかえ(frame)が止まるので、
+  // 区間リピートの折り返しと曲の終わりは、こちらでも見張る(閉じても区間どおりに流れつづける)
+  const bgTick = () => {
+    const c = live.current.clock;
+    if (!s.playingFlag || !c) return;
+    if (s.loop) {
+      const a = s.tl.starts[s.loop.from];
+      const b = s.tl.starts[s.loop.to] + s.tl.durs[s.loop.to];
+      if (b > a && clockBeat() >= b) clockSeek(a);
+    }
+    if (c.ended()) stop();
+  };
+  const runBg = () => {
+    clearInterval(s.tick);
+    s.tick = setInterval(bgTick, 200);
+  };
 
   const frame = (ts) => {
     if (!s.playingFlag) return;
@@ -326,9 +357,10 @@ export function useAutoScroll({ scrollRef, lines, bpm, barsPerLine, beatsPerBar,
       // 「合わせる」が終わったら、手で動かしていた譜面を、いまの位置へなめらかに戻す
       if (s.free && !c.sync) {
         s.free = false;
+        setDetached(false);
         s.glide = { from: scrollRef.current?.scrollTop ?? 0, t0: performance.now(), ms: 600 };
       }
-      if (!s.holding && !s.free) setScroll(posAtBeat(eff) - anchorAt(eff));
+      if (!s.holding && !s.free && !s.detached) setScroll(posAtBeat(eff) - anchorAt(eff));
       highlight(eff);
       if (ts - s.lastProg > 250) {
         s.lastProg = ts;
@@ -456,8 +488,10 @@ export function useAutoScroll({ scrollRef, lines, bpm, barsPerLine, beatsPerBar,
       setRamp(fromBeat ?? clockBeat());
       live.current.clock.play();
       s.holding = false;
+      setDetached(false);
       s.playingFlag = true;
       setPlaying(true);
+      runBg();
       cancelAnimationFrame(s.raf);
       s.raf = requestAnimationFrame(frame);
       return;
@@ -501,6 +535,7 @@ export function useAutoScroll({ scrollRef, lines, bpm, barsPerLine, beatsPerBar,
     s.ramp = null;
     s.playingFlag = false;
     s.free = false;
+    setDetached(false);
     clearInterval(s.tick);
     cancelAnimationFrame(s.raf);
     s.countEnd = null;
@@ -554,6 +589,7 @@ export function useAutoScroll({ scrollRef, lines, bpm, barsPerLine, beatsPerBar,
     if (live.current.clock) {
       if (s.playingFlag) {
         dropHold();
+        setDetached(false);
         s.glide = { from: scrollRef.current?.scrollTop ?? 0, t0: performance.now(), ms: 600 };
         clockSeek(b);
         setRamp(b);
@@ -594,9 +630,11 @@ export function useAutoScroll({ scrollRef, lines, bpm, barsPerLine, beatsPerBar,
     setRamp(clockBeat());
     c.play();
     s.holding = false;
+    setDetached(false);
     if (s.playingFlag) return;
     s.playingFlag = true;
     setPlaying(true);
+    runBg();
     cancelAnimationFrame(s.raf);
     s.raf = requestAnimationFrame(frame);
   };
@@ -624,21 +662,27 @@ export function useAutoScroll({ scrollRef, lines, bpm, barsPerLine, beatsPerBar,
         s.glide = null;
         return;
       }
+      // 曲(録音・動画)を流しているとき: 指で動かしても曲の位置は動かさない。譜面は追いかけるのをやめて、
+      // そこに置いたままにする(先を見たいだけのことが多い)。行を押すとそこへ曲が移り、また追いかける
+      if (live.current.clock) {
+        // 指(・ホイール・スクロールバー)で動かしたときだけ。文字の大きさを変えた・最後の行で止められた、などの動きや、
+        // 「いまの場所へ」を押す前のはじいた勢いの残りでは、追いかけるのをやめない
+        const now = performance.now();
+        const byUser = s.touching || now - (s.wheelAt || 0) < 400 || ((s.touchEndAt || 0) > (s.followAt || 0) && now - s.touchEndAt < 2500);
+        if (!byUser) return;
+        s.glide = null;
+        s.ramp = null;
+        setDetached(true);
+        return;
+      }
       // 指で動かしている間は、拍の時計を止めておく
-      if (!s.holding && !live.current.clock) s.frozenBeat = beatNow();
+      if (!s.holding) s.frozenBeat = beatNow();
       s.holding = true;
       s.glide = null;
       s.ramp = null;
       clearTimeout(s.idle);
       s.idle = setTimeout(() => {
         measure();
-        // 録音に合わせているときは、録音の再生位置をスクロールしたところへ動かす
-        if (live.current.clock) {
-          clockSeek(beatFromScroll());
-          s.expect = el.scrollTop;
-          s.holding = false;
-          return;
-        }
         // 手を離したところの行の頭から、拍をそろえて続ける
         if (s.countEnd != null) {
           s.countEnd = null;
@@ -652,11 +696,34 @@ export function useAutoScroll({ scrollRef, lines, bpm, barsPerLine, beatsPerBar,
       }, 450);
     };
     el.addEventListener('scroll', onScroll, { passive: true });
+    const down = () => {
+      s.touching = true;
+    };
+    const up = () => {
+      if (!s.touching) return;
+      s.touching = false;
+      s.touchEndAt = performance.now();
+    };
+    const wheel = () => {
+      s.wheelAt = performance.now();
+    };
+    el.addEventListener('touchstart', down, { passive: true });
+    el.addEventListener('pointerdown', down, { passive: true });
+    window.addEventListener('touchend', up, { passive: true });
+    window.addEventListener('touchcancel', up, { passive: true });
+    window.addEventListener('pointerup', up, { passive: true });
+    el.addEventListener('wheel', wheel, { passive: true });
     const ro = new ResizeObserver(() => measure());
     ro.observe(el);
     if (el.firstElementChild) ro.observe(el.firstElementChild);
     return () => {
       el.removeEventListener('scroll', onScroll);
+      el.removeEventListener('touchstart', down);
+      el.removeEventListener('pointerdown', down);
+      window.removeEventListener('touchend', up);
+      window.removeEventListener('touchcancel', up);
+      window.removeEventListener('pointerup', up);
+      el.removeEventListener('wheel', wheel);
       ro.disconnect();
     };
   }, [scrollRef.current]);
@@ -687,5 +754,5 @@ export function useAutoScroll({ scrollRef, lines, bpm, barsPerLine, beatsPerBar,
     if (s.held) releasePlayback();
   }, []);
 
-  return { playing, isPlaying: () => !!s.playingFlag, countdown, progress, toggle, start, startAt, playFrom, stop, toStart, jumpToLine, step, measure, totalBeats: tl.total, starts: tl.starts, durs: tl.durs, fit, scrollRate, loop, setLoop };
+  return { playing, isPlaying: () => !!s.playingFlag, countdown, progress, toggle, start, startAt, playFrom, stop, toStart, jumpToLine, step, measure, totalBeats: tl.total, starts: tl.starts, durs: tl.durs, fit, scrollRate, loop, setLoop, detached, follow };
 }

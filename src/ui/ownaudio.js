@@ -230,10 +230,12 @@ function workletReady(ctx) {
 
 // rec: { blob, fp, name } を流す。戻り値は YouTube のプレーヤー(useYouTube)と同じ形 { ui, api }(自動スクロールの時計に使う)。
 // semis: キー(半音)。速さを変えても音の高さは変わらないよう、そのぶんもキーで戻す
-export function useOwnPlayer(rec, { semis = 0, voice = 'orig', onEnd } = {}) {
+export function useOwnPlayer(rec, { semis = 0, voice = 'orig', onEnd, onPlay } = {}) {
   const [ui, setUi] = useState({ ready: false, state: -1, blocked: false, error: null });
   const cb = useRef(onEnd);
   cb.current = onEnd;
+  const cbPlay = useRef(onPlay);
+  cbPlay.current = onPlay;
   const r = useRef({ buf: null, ctx: null, node: null, gain: null, src: null, t0: 0, off: 0, rate: 1, semis, voice, playing: false, want: false, held: false, name: '' }).current;
   const total = () => r.semis + 12 * Math.log2(1 / r.rate);
   // 声の響き: 速さを変えた(速く・遅く読んだ)ぶんも響きが動くので、そのぶんも戻す
@@ -259,7 +261,10 @@ export function useOwnPlayer(rec, { semis = 0, voice = 'orig', onEnd } = {}) {
       setNowPlaying(
         { title: r.name, artist: r.artist || '', playing: on },
         {
-          onPlay: () => api.current.play(),
+          onPlay: () => {
+            api.current.play();
+            cbPlay.current?.();
+          },
           onPause: () => {
             api.current.pause();
             cb.current?.(); // 譜面も止める

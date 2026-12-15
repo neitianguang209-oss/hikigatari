@@ -263,6 +263,7 @@ function useYouTubeEmbed(videoId, on = {}) {
       title: () => (r.ready && r.p?.getVideoData?.()?.title) || '',
       setRate(x) {
         r.rate = x;
+        r.wantRate = x;
         if (r.ready) r.p.setPlaybackRate?.(x);
       },
       // プレーヤーを作り直す(いまの位置は覚えておき、次に流すときそこから)
@@ -318,6 +319,8 @@ function useYouTubeEmbed(videoId, on = {}) {
         }
         r.wantPlay = true;
         hold(true);
+        // 画面を閉じた・広告のあとなどに、YouTube が速さを 1 に戻していたら、選んだ速さをかけ直す
+        if (r.wantRate && r.wantRate !== 1 && Math.abs((r.p.getPlaybackRate?.() || 1) - r.wantRate) > 0.01) r.p.setPlaybackRate?.(r.wantRate);
         setUi((u) => ({ ...u, state: 1, blocked: false, error: null }));
         cb.current.onPlay?.();
       } else if (s === 2) {
@@ -375,6 +378,8 @@ function useYouTubeEmbed(videoId, on = {}) {
             },
             onPlaybackRateChange: (e) => {
               r.rate = e.data || 1;
+              // 流しているあいだに YouTube の歯車で選んだ速さは、そのまま使う(止まったあとに戻されたぶんは、流し直すときにかけ直す)
+              if (r.state === 1) r.wantRate = r.rate;
             },
           },
         });
@@ -693,7 +698,16 @@ export function useSongMusic({ song, st, setSt, lines, bpm, totalBeats, scrollAp
   });
 
   // 自分の音源(流し終わったら譜面も止める)
-  const mp = useOwnPlayer(on && mine ? own.rec : null, { semis, voice, onEnd: () => scrollApi.current?.stop() });
+  const mp = useOwnPlayer(on && mine ? own.rec : null, {
+    semis,
+    voice,
+    onEnd: () => scrollApi.current?.stop(),
+    // ロック画面の ▶ で流し直したとき、譜面(と区間リピートの見張り)も動かす
+    onPlay: () => {
+      const s = scrollApi.current;
+      if (s && !s.isPlaying()) s.start();
+    },
+  });
   const player = mine ? mp : yt;
 
   // 譜面の行 ↔ 曲の時刻。作ったものは手元に置いておき、譜面が変わったら作り直す。
@@ -899,6 +913,8 @@ export function useSongMusic({ song, st, setSt, lines, bpm, totalBeats, scrollAp
   // 流す音を切りかえたら、選んでいた速さをそのまま使う
   useEffect(() => {
     if (mine && speed !== 1) mp.api.setRate(speed);
+    // YouTube に戻したら、いま選んでいる速さに合わせる(前に YouTube で選んだ速さが残らないように)
+    if (!mine) yt.api.setRate(speed);
   }, [mine]);
   // 「YouTube とつなぐ」: YouTube を別のタブで開いて1回タップしてもらい、戻ってきたらプレーヤーを作り直す
   const link = () =>

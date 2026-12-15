@@ -1313,6 +1313,7 @@ function SongReady({ song, reload }) {
       : null}
 
     ${scroll.countdown ? html`<div className="countdown" aria-live="assertive"><span key=${scroll.countdown}>${scroll.countdown}</span></div>` : null}
+    ${scroll.playing && scroll.detached ? html`<button className="follow-now" onClick=${scroll.follow}>♪ いま流れている所へ</button>` : null}
 
     ${recOn
       ? html`<${RecDock}
