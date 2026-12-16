@@ -180,12 +180,13 @@ function useYouTubeEmbed(videoId, on = {}) {
   const r = useRef({ p: null, ready: false, vid: null, state: -1, raw: 0, base: 0, at: 0, rate: 1, want: null, wantAt: 0, retry: false, wantPlay: false, blockT: 0, pauseT: 0, premT: 0, held: false, hiddenAt: 0, bgTries: 0 }).current;
   // アプリを閉じた(裏に回した・画面を消した)とき、端末が勝手に止めた動画は流しつづける(設定「アプリを閉じても曲を流す」)。
   // 閉じてから2秒以内に止まったものだけ(そのあとロック画面などで自分で止めたものは、そのまま止める)
-  const bgAuto = () => getPrefs().bgPlay !== false && r.wantPlay && r.hiddenAt > 0 && performance.now() - r.hiddenAt < 2000;
+  const bgAuto = () => getPrefs().bgPlay !== false && r.wantPlay && r.hiddenAt > 0 && document.visibilityState === 'hidden' && performance.now() - r.hiddenAt < 2500;
   useEffect(() => {
     const onVis = () => {
       if (document.visibilityState === 'hidden') {
         r.hiddenAt = performance.now();
         r.bgTries = 0;
+        r.bgReported = false;
       } else if (getPrefs().bgPlay !== false && r.wantPlay && r.ready && r.state === 2) r.p?.playVideo?.();
     };
     document.addEventListener('visibilitychange', onVis);
@@ -296,6 +297,7 @@ function useYouTubeEmbed(videoId, on = {}) {
           const vd = r.p?.getVideoData?.();
           if (!vd || (r.vid && vd.video_id && vd.video_id !== r.vid) || typeof vd.backgroundable !== 'boolean') return;
           const ok = vd.backgroundable;
+          r.prem = ok;
           // 1回目が false のときは、まだ決めずにもう一度見る(すぐに「届いていない」と出さない)
           if (!ok && later) return look(0);
           setUi((u) => (u.premium === true || u.premium === ok ? u : { ...u, premium: ok }));
@@ -326,16 +328,22 @@ function useYouTubeEmbed(videoId, on = {}) {
       } else if (s === 2) {
         setUi((u) => ({ ...u, state: 2 }));
         // 閉じた拍子に端末が止めた → すぐ流し直す(3回まで)
-        if (bgAuto() && r.bgTries < 3) {
-          r.bgTries++;
+        // (すぐだと端末にまた止められることがあるので、間を少しずつあけて4回まで)
+        if (bgAuto() && r.bgTries < 4) {
+          const wait = [200, 700, 1500, 3000][r.bgTries++];
           clearTimeout(r.pauseT);
-          setTimeout(() => !dead && r.wantPlay && r.p?.playVideo?.(), 250);
+          setTimeout(() => !dead && r.wantPlay && r.state !== 1 && r.p?.playVideo?.(), wait);
           return;
         }
         // 位置を移した直後に一瞬だけ「一時停止」になることがあるので、少し待って本当に止まっていたら知らせる
         clearTimeout(r.pauseT);
         r.pauseT = setTimeout(() => {
           if (dead || r.state !== 2) return;
+          // 裏に回したあと、流し直しても止まった(端末に止められた)ことを診断の表に残す(1回の裏回しにつき1回)
+          if (r.hiddenAt > 0 && r.bgTries && !r.bgReported) {
+            r.bgReported = true;
+            reportPremium({ from: 'bg', tries: r.bgTries, hidden: document.visibilityState === 'hidden', premium: r.prem ?? null, vid: r.vid });
+          }
           hold(false);
           cb.current.onPause?.();
         }, 350);
@@ -1224,17 +1232,24 @@ let linkOff = null; // 戻りを待っている「つなぐ」の後始末(押�
 
 // iPad の Safari(パソコン用の表示)では、m.youtube.com が www.youtube.com へ移り、そのページは「開いた元のタブとのつながりを切る」指定を出す。
 // つながりが切れると、このタブに許可が渡らない。そこで iPad では、つながりを切らない YouTube の動画だけのページ(/embed/)を開く
+// (2026-12-17 に調べ直し: iPad の見え方だと m.youtube.com も www.youtube.com のトップも watch も、つながりを切る指定つき。
+//  切らないのは /embed/ と、利用規約などのふつうの文のページ(/t/terms)だけ。/embed/ は動画のエラー画面になることがあり、
+//  iPhone と同じ「何も無いところを1回タップ」ができる利用規約のページにした。上にアカウントの丸も出るので、ログインも確かめられる)
 const deskIPad = () => /Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1;
-const linkUrl = (vid) => (deskIPad() ? `https://www.youtube.com/embed/${encodeURIComponent(vid || 'ZRtdQ81jPUQ')}?noapp=1` : YT_LOGIN);
+const IPAD_LINK = 'https://www.youtube.com/t/terms?noapp=1';
+const linkUrl = () => (deskIPad() ? IPAD_LINK : YT_LOGIN);
 
 // 「YouTube とつなぐ」: このタブ(いちばん外側の画面)から YouTube を別のタブで開き、そこで1回タップしてもらう。
 // 戻ってきたら onBack(プレーヤーを作り直す)。押したその場で呼ぶこと(あとからだと、新しいタブを開かせてもらえない)
 export function linkYouTube(onBack, vid) {
   let w = null;
+  const url = linkUrl(vid);
+  const t0 = Date.now();
   try {
-    w = window.open(linkUrl(vid), 'hk-yt-link');
+    w = window.open(url, 'hk-yt-link');
   } catch {}
   if (!w) {
+    reportPremium({ from: 'link', step: 'blocked', url });
     toast('YouTube を開けませんでした。もう一度押してください', { kind: 'error' });
     return false;
   }
@@ -1252,6 +1267,12 @@ export function linkYouTube(onBack, vid) {
     if (!left) return;
     off();
     linkedAt = Date.now();
+    // 開いたタブとのつながりが残っていたか(切れていると w.closed が true になり、Premium は渡らない)。診断用に送る
+    let severed = null;
+    try {
+      severed = !!w.closed;
+    } catch {}
+    reportPremium({ from: 'link', step: 'back', url, severed, awaySec: Math.round((Date.now() - t0) / 1000) });
     try {
       w.close();
     } catch {}
@@ -1325,15 +1346,18 @@ export function PremiumHelp({ open, onClose, premium = null, songId = null, vide
             <div className="row-gap"><button className="btn" onClick=${link}>このまま試す（YouTube とつなぐ）</button></div>`
         : html`<ol className="prem-steps">
               ${ipad ? html`<li>先に Safari で <a href=${YT_LOGIN} target="_blank" rel="noopener">youtube.com</a> を開き、Premium のアカウントでログインしておく（一度だけ）</li>` : null}
-              <li>下の「<b>YouTube とつなぐ</b>」を押す（YouTube が新しいタブで開きます${ipad ? '' : '。右上が自分のアカウントか見て、違えばそこでログイン'}）</li>
-              ${ipad
-                ? html`<li>開いた YouTube の動画の <b>▶ を1回押す</b>（流れ始めたら止めてよい）</li>`
-                : html`<li>開いた YouTube のページの、<b>何も無いところを1回タップ</b>（動画は押さない）</li>`}
+              <li>下の「<b>YouTube とつなぐ</b>」を押す（YouTube が新しいタブで開きます${ipad ? '。iPad では YouTube の「利用規約」のページが開きますが、それで合っています' : ''}。右上が自分のアカウントか見て、違えばそこでログイン）</li>
+              <li>開いた YouTube のページの、<b>何も無いところを1回タップ</b>（リンクや動画は押さない）</li>
               <li>${ios ? (ipad ? '左上の「<」か、タブの一覧から' : '画面の下の「<」か、タブの一覧から') : 'タブを切りかえて、'}ひきがたりに戻る（自動でつながります）</li>
               <li>曲を流して、下の欄に「<b>Premium</b>」と出れば完了</li>
             </ol>
             <div className="row-gap"><button className="btn btn-primary" onClick=${link}>YouTube とつなぐ</button></div>
             <p className="panel-note">設定は変えなくて大丈夫です。つながるのは、このタブを開いているあいだです（Safari を閉じたあとなどにまた「届いていない」と出たら、もう一度押してください）。</p>`}
+    </div>
+
+    <div className="panel-field">
+      <div className="panel-field-label">画面を消しても・ほかのアプリにしても流しつづける</div>
+      <p className="panel-note">裏で流せるのは Premium の特典なので、まず上の「Premium」が出る状態にしてください。そのうえで、アプリを閉じて止まったときは自動で流し直します（設定「アプリを閉じても曲を流す」）。それでも止まったら、<b>ロック画面かコントロールセンターの ▶</b> を押すと続きから流れます。${ios ? 'いちばん確実なのは、下の「YouTube のページで弾く」です（YouTube そのものなので、Premium の「バックグラウンド再生」がそのまま効きます）。' : ''}自分の音源なら、いつでも裏で流せます。</p>
     </div>
 
     ${ios

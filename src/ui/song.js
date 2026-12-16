@@ -17,7 +17,7 @@ import { sheetFromFetched } from '../music/sources.js';
 import { krcToSynced, krcCandidates } from '../lib/lyrics.js';
 import { TunerSheet, prepareTuner } from './tuner.js';
 import { StrumCard } from './strum.js';
-import { useLyricsCheck, LyricsFixPanel, usePron, PronRow, LineNotePanel, PronPanel, pronOpts, sheetIsWestern } from './lyricstools.js';
+import { useLyricsCheck, LyricsFixPanel, usePron, useYaku, PronRow, LineNotePanel, PronPanel, pronOpts, sheetIsWestern } from './lyricstools.js';
 import { lineKey } from '../music/lyricfix.js';
 import { audioCtx, holdPlayback, releasePlayback, click as clickSound } from '../lib/sound.js';
 import { parseSheet, chordStats } from '../music/sheet.js';
@@ -168,8 +168,8 @@ function TopBar({ song, onMore, onApple, onMusic = null, musicOn = false }) {
       <div className="a">${song.artist || ''}</div>
     </div>
     ${onMusic
-      ? html`<button className=${cx('icon-btn apple-btn', musicOn && 'is-on')} onClick=${onMusic} aria-pressed=${musicOn} aria-label=${musicOn ? '曲と合わせるのをやめる' : '原曲を流して、曲と合わせる'} title=${musicOn ? '曲と合わせるのをやめる' : '原曲を流して、曲と合わせる'}>
-          <${Icon} name="music" size=${17} /><span>原曲</span>
+      ? html`<button className=${cx('icon-btn apple-btn', musicOn && 'is-on')} onClick=${onMusic} aria-pressed=${musicOn} aria-label=${musicOn ? '原曲と合わせる: オン（押すとやめる）' : '原曲と合わせる: オフ（押すと原曲を流して譜面と合わせる）'} title=${musicOn ? '原曲と合わせる: オン（押すとやめる）' : '原曲を流して、曲と合わせる'}>
+          <span className="sw-dot" aria-hidden="true"></span><${Icon} name="music" size=${17} /><span>原曲</span><small className="sw-state">${musicOn ? 'ON' : 'OFF'}</small>
         </button>`
       : onApple
         ? html`<button className="icon-btn apple-btn" onClick=${onApple} aria-label="Apple Music で原曲を聴く" title="Apple Music で原曲を聴く">
@@ -210,9 +210,12 @@ function SongReady({ song, reload }) {
   const lyricsDiff = useLyricsCheck(song, parsed.lines, !st.lyricsCheckOff);
   const prOpts = pronOpts(st);
   const pron = usePron(song, parsed.lines, western && !!prOpts.on);
+  // 和訳(洋楽だけ。上の段の「和訳」で入り切り。行の下の訳を押すと、言葉の意味)
+  const yakuOn = western && !!st.yaku;
+  const yaku = useYaku(song, parsed.lines, yakuOn);
   const [noteLine, setNoteLine] = useState(null);
   const pronLayer = useMemo(() => {
-    if (!prOpts.on) return null;
+    if (!prOpts.on && !yakuOn) return null;
     const memo = st.memo || {};
     const get = (i) => {
       const l = parsed.lines[i];
@@ -220,10 +223,10 @@ function SongReady({ song, reload }) {
       const t = l.segs.map((x) => x.t).join('').trim();
       if (!t) return null;
       const k = lineKey(t);
-      return { ai: pron.map?.get(k) || null, memo: memo[k] || null };
+      return { ai: prOpts.on ? pron.map?.get(k) || null : null, memo: memo[k] || null, yk: yakuOn ? yaku.map?.get(k) || null : null };
     };
-    return { get, opts: prOpts, onOpen: (i) => setNoteLine(i) };
-  }, [prOpts.on, prOpts.kana, prOpts.ja, prOpts.tip, st.memo, pron.map, parsed]);
+    return { get, opts: prOpts.on ? prOpts : { only: 'yaku' }, onOpen: (i) => setNoteLine(i) };
+  }, [prOpts.on, prOpts.kana, prOpts.ja, prOpts.tip, st.memo, pron.map, yakuOn, yaku.map, parsed]);
   const saveMemo = (i, v) => {
     const l = parsed.lines[i];
     const k = lineKey(l.segs.map((x) => x.t).join(''));
@@ -636,7 +639,11 @@ function SongReady({ song, reload }) {
     openAppleMusic(song);
   };
   // 上のバーの「原曲」: 曲と合わせるのを始める/やめる(曲ごとに覚える)。動画や合わせ方の設定は、下のバーの「曲」から
-  const onMusic = () => music.toggle(!music.on);
+  const onMusic = () => {
+    const want = !music.on;
+    music.toggle(want);
+    toast(want ? '原曲オン: 歌詞やコードを押すと、そこから曲が流れます' : '原曲オフ: いつもの自動スクロール（BPM）に戻しました', { ms: 2200, tag: 'music' });
+  };
 
   // 自分の音源のファイルを選んだ: この曲の原曲にする(この端末に置き、40MB までならクラウドにも置いて、ほかの端末でも流せるように)
   const ownFileRef = useRef(null);
@@ -1182,18 +1189,26 @@ function SongReady({ song, reload }) {
   return html`<div className=${cx('song', 'is-' + instrument, inline && 'has-inline', !prefs.showCurrent && 'no-current', scroll.playing && 'is-playing', music.on && !music.dock.mine && music.dock.video && music.dock.mode === 'big' && 'yt-split yt-split-' + (prefs.ytPos === 'bottom' ? 'bottom' : 'top'))}>
     <${TopBar} song=${song} onMore=${() => setPanel('more')} onApple=${onApple} onMusic=${onMusic} musicOn=${music.on} />
     <div className="song-controls" role="toolbar" aria-label="表示の設定">
-      <button
-        className="chip inst-btn"
-        onClick=${() => {
-          const v = instrument === 'guitar' ? 'piano' : 'guitar';
-          setSt({ instrument: v });
-          toast(v === 'guitar' ? 'ギターの譜面にしました' : 'ピアノの譜面にしました', { ms: 1400 });
-        }}
-        aria-label=${instrument === 'guitar' ? '楽器: ギター（押すとピアノ）' : '楽器: ピアノ（押すとギター）'}
-        title="ギター / ピアノを切り替える"
-      >
-        ${instrument === 'guitar' ? html`<${GuitarIcon} />` : html`<${PianoIcon} />`}<span className="lbl-long">${instrument === 'guitar' ? 'ギター' : 'ピアノ'}</span>
-      </button>
+      <span className="inst-seg" role="radiogroup" aria-label="楽器">
+        ${[
+          ['guitar', 'ギター', GuitarIcon],
+          ['piano', 'ピアノ', PianoIcon],
+        ].map(
+          ([v, name, Ico]) => html`<button
+            key=${v}
+            role="radio"
+            aria-checked=${instrument === v}
+            className=${cx(instrument === v && 'is-on')}
+            onClick=${() => {
+              if (instrument === v) return;
+              setSt({ instrument: v });
+              toast(`${name}の譜面にしました`, { ms: 1400 });
+            }}
+            aria-label=${instrument === v ? `${name}（いまの楽器）` : `${name}の譜面にする`}
+            title=${instrument === v ? `いまは${name}` : `${name}にする`}
+          ><${Ico} /><span className="lbl-long">${name}</span></button>`,
+        )}
+      </span>
       ${instrument === 'guitar'
         ? html`<button className=${cx('chip', easy && 'is-on')} onClick=${() => setPanel('capo')} aria-label=${`弾き方とカポ（いま ${capoLabel}${easy ? '・かんたんモード' : ''}）`}>
             ${capoLabel}${easy ? html`<small>簡単</small>` : typeof st.capo !== 'number' ? html`<small className="lbl-long">自動</small>` : null}
@@ -1222,7 +1237,17 @@ function SongReady({ song, reload }) {
               } else setPanel('pron');
             }}
             aria-label="洋楽の読み方（聞こえ方のカタカナ・和訳・メモ）"
-          >読み<span className="lbl-long">方</span></button>`
+          >読み<span className="lbl-long">方</span></button>
+          <button
+            className=${cx('chip', yakuOn && 'is-on', yakuOn && yaku.state === 'busy' && 'is-busy')}
+            aria-pressed=${yakuOn}
+            onClick=${() => {
+              setSt({ yaku: !yakuOn });
+              if (!yakuOn) toast(prefs.yakuSeen ? '和訳を出します' : '英語の行の下に和訳を出します。訳を押すと、言葉の意味や背景が見られます', { ms: prefs.yakuSeen ? 1400 : 4500, tag: 'yaku' });
+              if (!yakuOn && !prefs.yakuSeen) setPrefs({ yakuSeen: true });
+            }}
+            aria-label="和訳（英語の行の下に日本語の意味）"
+          >${yakuOn && yaku.state === 'busy' ? '訳…' : '和訳'}</button>`
         : null}
     </div>
 
@@ -1425,6 +1450,7 @@ function SongReady({ song, reload }) {
       line=${noteLine != null ? parsed.lines[noteLine] : null}
       ai=${noteLine != null ? pronLayer?.get(noteLine)?.ai : null}
       memo=${noteLine != null ? pronLayer?.get(noteLine)?.memo : null}
+      yk=${noteLine != null ? pronLayer?.get(noteLine)?.yk : null}
       onSave=${(v) => saveMemo(noteLine, v)}
       onLoop=${() => { scroll.setLoop(noteLine, noteLine); toast('この行をくり返します（▶ で流す）'); }}
     />
@@ -1604,7 +1630,7 @@ const SheetLines = memo(function SheetLines({ lines, display, displays = null, s
       const d = (displays && shifts && displays.get(shifts[i])) || display;
       const row = html`<${Line} key=${i} i=${i} line=${l} display=${d} instrument=${instrument} inline=${inline} showBars=${showBars} onChord=${onChord} onLabel=${onLabel} selecting=${selecting} picks=${picks} chordJump=${chordJump} loopMark=${!loop || i < loop.from || i > loop.to ? '' : cx('in-loop', i === loop.from && 'loop-start', i === loop.to && 'loop-end')} />`;
       const p = pron && l.type === 'lyric' ? pron.get(i) : null;
-      const out = p ? [row, html`<${PronRow} key=${'p' + i} i=${i} ai=${p.ai} memo=${p.memo} opts=${pron.opts} onOpen=${pron.onOpen} />`] : [row];
+      const out = p ? [row, html`<${PronRow} key=${'p' + i} i=${i} ai=${p.ai} memo=${p.memo} yk=${p.yk} opts=${pron.opts} onOpen=${pron.onOpen} />`] : [row];
       return mk ? [html`<${ModMark} key=${'m' + i} mark=${mk} instrument=${instrument} onToggle=${onMark} />`, ...out] : out;
     })}
   </div>`;

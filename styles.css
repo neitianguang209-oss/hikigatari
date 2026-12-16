@@ -5891,3 +5891,46 @@ body:has(.rec-dock) .toast-host {
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
   cursor: pointer;
 }
+
+/* v1.43: 楽器は「ギター｜ピアノ」の2つのボタン(いまの楽器が塗りつぶし。もう片方を押すとそちらに変わる) */
+.inst-seg { display: inline-flex; flex: none; height: 36px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); padding: 2px; gap: 2px; }
+.inst-seg button { display: inline-flex; align-items: center; gap: 4px; border: 0; border-radius: 999px; background: transparent; color: var(--muted); padding: 0 10px; font-size: 0.86rem; font-weight: 600; cursor: pointer; touch-action: manipulation; }
+.inst-seg button.is-on { background: var(--accent); color: var(--on-accent); cursor: default; }
+.inst-seg button:not(.is-on):active { background: var(--surface-2); }
+.inst-seg svg { width: 18px; height: 18px; }
+/* 原曲ボタン: オンかオフかが一目で分かるように(左の丸が光る＋ON/OFF の字) */
+.icon-btn.apple-btn { position: relative; }
+.icon-btn.apple-btn .sw-dot { width: 8px; height: 8px; border-radius: 50%; background: color-mix(in srgb, currentColor 35%, transparent); box-shadow: inset 0 0 0 1px rgba(0,0,0,.08); flex: none; margin-right: 1px; }
+.icon-btn.apple-btn.is-on .sw-dot { background: #7dffa8; box-shadow: 0 0 0 2px rgba(255,255,255,.35), 0 0 6px #7dffa8; }
+.icon-btn.apple-btn .sw-state { font-size: 0.6rem; font-weight: 800; letter-spacing: .02em; opacity: .7; margin-left: 1px; }
+.icon-btn.apple-btn.is-on .sw-state { opacity: 1; }
+.icon-btn.apple-btn.is-on { box-shadow: 0 0 0 2px var(--accent-soft); }
+/* 和訳(洋楽) */
+.ln-pron.is-yaku .pr-ja { font-size: 0.74em; color: var(--text); opacity: 0.78; }
+.pr-more { font-style: normal; font-size: 0.85em; margin-left: 4px; color: var(--accent-strong); opacity: 0.8; }
+.ln-yaku { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; padding: 10px 12px; border-radius: 12px; background: var(--accent-soft); }
+.ln-yaku small { color: var(--muted); font-size: 0.72rem; }
+.ln-yaku b { font-size: 1rem; line-height: 1.5; }
+.ln-words { display: grid; grid-template-columns: max-content 1fr; gap: 3px 10px; margin: 4px 0 0; font-size: 0.86rem; }
+.ln-words dt { font-weight: 700; color: var(--accent-strong); }
+.ln-words dd { margin: 0; }
+.ln-yaku-note { margin: 4px 0 0; font-size: 0.82rem; color: var(--muted); line-height: 1.5; }
+.chip.is-busy { opacity: 0.75; }
+/* チューナー v1.43: 合った弦ははっきり緑の丸に。合った瞬間は大きな「✓ OK」 */
+.tn-peg.is-done { background: color-mix(in srgb, var(--good) 16%, var(--surface)); border-width: 3px; }
+.tn-peg.is-done b { color: var(--good); }
+.tuner { position: relative; }
+.tn-flash { position: absolute; left: 50%; top: 92px; transform: translateX(-50%); z-index: 5; display: flex; align-items: center; gap: 10px; padding: 10px 18px 10px 12px; border-radius: 999px; background: var(--good); color: #fff; box-shadow: 0 8px 24px rgba(0,0,0,.18); animation: tn-pop .28s cubic-bezier(.2,1.4,.4,1); pointer-events: none; white-space: nowrap; }
+.tn-flash b { font-size: 1.15rem; }
+.tn-flash-mark { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: #fff; color: var(--good); font-weight: 900; font-size: 1.2rem; }
+.tn-flash.is-all { padding: 14px 22px 14px 14px; }
+.tn-flash.is-all b { font-size: 1.3rem; }
+@keyframes tn-pop { from { transform: translateX(-50%) scale(.6); opacity: 0; } to { transform: translateX(-50%) scale(1); opacity: 1; } }
+.tn-done-row { display: flex; justify-content: center; gap: 8px; margin: 4px 0 10px; }
+.tn-done-dot { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.tn-done-dot i { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; border: 2px solid var(--border); font-style: normal; font-size: 0.8rem; font-weight: 700; color: var(--muted); background: var(--surface); transition: all .15s; }
+.tn-done-dot small { font-size: 0.66rem; color: var(--muted); font-family: var(--chord-font); }
+.tn-done-dot.is-hit i { border-color: var(--accent); color: var(--accent-strong); }
+.tn-done-dot.is-done i { background: var(--good); border-color: var(--good); color: #fff; font-size: 1rem; }
+.tn-done-dot.is-done small { color: var(--good); font-weight: 700; }
+@media (prefers-reduced-motion: reduce) { .tn-flash { animation: none; } }

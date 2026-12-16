@@ -7,7 +7,7 @@ import htm from 'htm';
 import { Icon } from './icons.js';
 import { Sheet, Switch, toast } from './common.js';
 import { api } from '../lib/api.js';
-import { YT_FN_URL } from '../config.js';
+import { YT_FN_URL, YAKU_FN_URL } from '../config.js';
 import { lib, local } from '../lib/store.js';
 import { cx, baseTitle } from '../lib/util.js';
 import { officialLyrics } from '../lib/lyrics.js';
@@ -245,19 +245,75 @@ export function usePron(song, lines, want) {
   return { map, state, count: uniq.length, retry: () => run(true) };
 }
 
+// 洋楽の和訳(曲全体の流れをふまえた対訳＋行の中の言葉の意味)。Map<lineKey, { ja, words: [{w, m}], note }>
+// 読み方(usePron)とは別に作る(和訳だけ欲しいときに、カタカナを作るのを待たなくてよいように)
+export function useYaku(song, lines, want) {
+  const [map, setMap] = useState(null);
+  const [state, setState] = useState('idle'); // idle | busy | ok | err
+  const uniq = useMemo(() => {
+    const seen = new Set();
+    const out = [];
+    for (const l of lines) {
+      if (l.type !== 'lyric') continue;
+      const t = plainOf(l);
+      if (!/[A-Za-z]{2}/.test(t)) continue;
+      const k = lineKey(t);
+      if (!k || seen.has(k)) continue;
+      seen.add(k);
+      out.push({ k, t });
+    }
+    return out;
+  }, [lines]);
+  const run = async (force = false) => {
+    if (!uniq.length) return;
+    const ck = 'yk1:' + hash(song.title + '|' + uniq.map((u) => u.t).join('\n'));
+    if (!force) {
+      const c = await local.get(ck);
+      if (c?.length === uniq.length) {
+        setMap(new Map(uniq.map((u, i) => [u.k, c[i]])));
+        setState('ok');
+        return;
+      }
+    }
+    setState('busy');
+    try {
+      const r = await api('yaku', { title: baseTitle(song.title), artist: song.artist || '', lines: uniq.map((u) => u.t), force }, { url: YAKU_FN_URL, timeout: 150000 });
+      const items = r.items || [];
+      if (!items.some(Boolean)) throw new Error(r.error || '作れませんでした');
+      local.set(ck, items);
+      setMap(new Map(uniq.map((u, i) => [u.k, items[i]])));
+      setState('ok');
+    } catch (e) {
+      setState('err');
+      toast(`和訳を作れませんでした（${e.message}）`);
+    }
+  };
+  useEffect(() => {
+    setMap(null);
+    setState('idle');
+    if (want && uniq.length) run();
+  }, [want, uniq]);
+  return { map, state, count: uniq.length, retry: () => run(true) };
+}
+
 // 行の下に出す「読み方・和訳・コツ・メモ」。押すとその行のメモを書く
-export function PronRow({ i, ai, memo, opts, onOpen }) {
-  const kana = memo?.kana || (opts.kana && ai?.kana) || '';
-  const ja = opts.ja ? ai?.ja : '';
-  const tip = opts.tip ? ai?.tip : '';
+export function PronRow({ i, ai, memo, yk, opts, onOpen }) {
+  // opts.only = 'yaku': 和訳だけを出す(読み方はオフ)
+  const only = opts.only === 'yaku';
+  const kana = only ? '' : memo?.kana || (opts.kana && ai?.kana) || '';
+  const ja = yk?.ja || (opts.ja ? ai?.ja : '') || '';
+  const tip = only ? '' : opts.tip ? ai?.tip : '';
   const note = memo?.note || '';
-  if (!kana && !ja && !tip && !note)
+  const more = !!(yk?.words?.length || yk?.note);
+  if (!kana && !ja && !tip && !note) {
+    if (only) return null;
     return html`<button className="ln-pron is-empty" data-ip=${i} onClick=${(e) => { e.stopPropagation(); onOpen(i); }} aria-label="この行にメモを書く">＋メモ</button>`;
-  return html`<button className="ln-pron" data-ip=${i} onClick=${(e) => { e.stopPropagation(); onOpen(i); }} aria-label="この行の読み方・メモ（押すと書き込み）">
+  }
+  return html`<button className=${cx('ln-pron', only && 'is-yaku')} data-ip=${i} onClick=${(e) => { e.stopPropagation(); onOpen(i); }} aria-label=${only ? 'この行の和訳（押すと言葉の意味）' : 'この行の読み方・メモ（押すと書き込み）'}>
     ${kana ? html`<span className=${cx('pr-kana', memo?.kana && 'is-mine')}>${kana}</span>` : null}
     ${note ? html`<span className="pr-note">✎ ${note}</span>` : null}
     ${tip ? html`<span className="pr-tip">💡 ${tip}</span>` : null}
-    ${ja ? html`<span className="pr-ja">${ja}</span>` : null}
+    ${ja ? html`<span className="pr-ja">${ja}${more ? html`<i className="pr-more" aria-hidden="true">ⓘ</i>` : null}</span>` : null}
   </button>`;
 }
 
@@ -281,7 +337,7 @@ function speak(text, rate) {
 }
 
 // 1行のメモを書く(自分の聞こえ方のカタカナ・ひとこと)。同じ歌詞の行(くり返しのサビ)にも同じメモが出る
-export function LineNotePanel({ open, onClose, line, ai, memo, onSave, onLoop, song }) {
+export function LineNotePanel({ open, onClose, line, ai, memo, yk = null, onSave, onLoop, song }) {
   const [kana, setKana] = useState('');
   const [note, setNote] = useState('');
   const text = line ? plainOf(line) : '';
@@ -295,9 +351,19 @@ export function LineNotePanel({ open, onClose, line, ai, memo, onSave, onLoop, s
     onClose();
   };
   const q = encodeURIComponent;
-  return html`<${Sheet} open=${open} onClose=${onClose} title="この行の歌い方メモ">
+  return html`<${Sheet} open=${open} onClose=${onClose} title=${yk?.ja ? "この行の意味・歌い方メモ" : "この行の歌い方メモ"}>
     <p className="ln-note-line">${text}</p>
-    ${ai?.kana ? html`<div className="ln-note-ai"><small>聞こえ方（AI）</small><b>${ai.kana}</b>${ai.tip ? html`<span>💡 ${ai.tip}</span>` : null}${ai.ja ? html`<span className="muted">${ai.ja}</span>` : null}</div>` : null}
+    ${yk?.ja
+      ? html`<div className="ln-yaku">
+          <small>和訳</small>
+          <b>${yk.ja}</b>
+          ${yk.words?.length
+            ? html`<dl className="ln-words">${yk.words.map((w) => html`<${React.Fragment} key=${w.w}><dt>${w.w}</dt><dd>${w.m}</dd></${React.Fragment}>`)}</dl>`
+            : null}
+          ${yk.note ? html`<p className="ln-yaku-note">📝 ${yk.note}</p>` : null}
+        </div>`
+      : null}
+    ${ai?.kana ? html`<div className="ln-note-ai"><small>聞こえ方（AI）</small><b>${ai.kana}</b>${ai.tip ? html`<span>💡 ${ai.tip}</span>` : null}${ai.ja && !yk?.ja ? html`<span className="muted">${ai.ja}</span>` : null}</div>` : null}
     <div className="ln-note-say">
       <button className="btn btn-sm" onClick=${() => speak(text, 0.95)}><${Icon} name="headphones" size=${16} /> 読み上げ</button>
       <button className="btn btn-sm" onClick=${() => speak(text, 0.6)}>ゆっくり</button>
