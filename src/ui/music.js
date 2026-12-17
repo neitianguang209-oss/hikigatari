@@ -141,11 +141,11 @@ function loadApi() {
 function notePremium(ok, extra = {}) {
   const prev = getPrefs().ytPremSeen;
   const where = deviceLabel();
-  const same = prev && prev.ok === ok && prev.where === where && Date.now() - (prev.at || 0) < 6 * 3600e3;
+  const same = prev && prev.ok === ok && prev.where === where && !!prev.link === linkedAt > 0 && Date.now() - (prev.at || 0) < 6 * 3600e3;
   // 「つなぐ」を試したあと(30分以内)は、同じ結果でも毎回送る(つないで届いたか・届かなかったかを知るため)
   if (!same || (linkedAt && Date.now() - linkedAt < 30 * 60e3)) reportPremium({ from: 'app', ok, ...extra });
   if (same) return;
-  setPrefs({ ytPremSeen: { ok, where, at: Date.now() } });
+  setPrefs({ ytPremSeen: { ok, where, at: Date.now(), link: linkedAt > 0 } });
 }
 
 // 試した結果を診断用の表に送る(どの開き方なら届くかを、あとで Claude が見て直すため)。読めるのは管理する側だけ
@@ -836,7 +836,44 @@ export function useSongMusic({ song, st, setSt, lines, bpm, totalBeats, scrollAp
 
   // 譜面を押した。hit: { i, k, pos, onChord }。beat: その場所の拍(時刻の分からない行で使う)
   // opt.lead: 押した場所の何秒前から流すか(歌い始め・サビの頭から聴くときは、少し手前から)
+  // iPhone・iPad で YouTube を流すとき、この画面を開いてから最初の1回だけ「広告なしで流しますか」と聞く(設定はいらない)。
+  // 「つなぐ」をしないと、埋め込みの YouTube に自分の Premium が届かないため(Safari もホーム画面のアプリも同じ)
+  const [ask, setAsk] = useState(null); // { hit, beat, opt }
+  const needAsk = () => {
+    if (mine || HOST || !isIOS() || askedOnce || linkedNow() || yt.ui.premium === true) return false;
+    const p = getPrefs();
+    if (p.ytLinkAsk === 'never') return false;
+    // つながなくても Premium が届いていた端末(Safari の設定を変えている人など)は聞かない
+    const seen = p.ytPremSeen;
+    if (seen && seen.where === deviceLabel() && seen.ok === true && seen.link === false) return false;
+    return true;
+  };
   const tap = (hit, beat, opt = {}) => {
+    if (!syncing && ready && needAsk()) {
+      askedOnce = true;
+      setAsk({ hit, beat, opt });
+      return;
+    }
+    tapNow(hit, beat, opt);
+  };
+  const askLink = () => {
+    const a = ask;
+    setAsk(null);
+    linkYouTube(() => {
+      scrollApi.current?.stop();
+      yt.api.rebuild?.();
+      toast('戻りました。動画の ▶ が出ていたら1回押すと、押した所から流れます', { ms: 5000 });
+      // 作り直しが終わってから、押していた場所から流す
+      if (a) setTimeout(() => tapNow(a.hit, a.beat, a.opt), 600);
+    }, video?.id);
+  };
+  const askSkip = (never = false) => {
+    const a = ask;
+    setAsk(null);
+    if (never) setPrefs({ ytLinkAsk: 'never' });
+    if (a) tapNow(a.hit, a.beat, a.opt);
+  };
+  const tapNow = (hit, beat, opt = {}) => {
     const s = scrollApi.current;
     if (!ready) {
       if (mine)
@@ -994,9 +1031,7 @@ export function useSongMusic({ song, st, setSt, lines, bpm, totalBeats, scrollAp
                     : !mine && yt.ui.premium === false && !premHidden
                       ? {
                           kind: 'warn',
-                          text: isStandalone()
-                            ? 'この画面の YouTube に、自分の Premium が届いていないようです（ホーム画面のアプリでは届きにくい）'
-                            : '自分の Premium が届いていないようです。「つなぐ」→ 開いた YouTube を1回タップ → 戻る',
+                          text: '自分の Premium が届いていません（広告が出ることがあります）。押すと YouTube が開くので、1回タップして戻るだけです',
                           action: 'premium',
                         }
                     : tip
@@ -1032,6 +1067,9 @@ export function useSongMusic({ song, st, setSt, lines, bpm, totalBeats, scrollAp
       onLink: () => link(),
       onLeave: leave,
       onHostLoad: () => yt.api.load?.(),
+      ask: !!ask,
+      onAskLink: askLink,
+      onAskSkip: askSkip,
     },
     panel: {
       video,
@@ -1156,7 +1194,7 @@ function VideoBox({ yt, video, mode, setMode }) {
   </div>`;
 }
 
-export function MusicDock({ yt, player, mine, onOk, semis, video, mode, setMode, speed, setSpeed, status, onSync, onSyncEnd, onPremHide, onPanel, onPickOwn, onRetryOwn, onKey, songId, onLink, onLeave, onHostLoad }) {
+export function MusicDock({ yt, player, mine, onOk, semis, video, mode, setMode, speed, setSpeed, status, onSync, onSyncEnd, onPremHide, onPanel, onPickOwn, onRetryOwn, onKey, songId, onLink, onLeave, onHostLoad, ask = false, onAskLink, onAskSkip }) {
   const [time, setTime] = useState({ t: 0, d: 0 });
   const [help, setHelp] = useState(false);
   useEffect(() => {
@@ -1178,14 +1216,13 @@ export function MusicDock({ yt, player, mine, onOk, semis, video, mode, setMode,
             : status?.action === 'retryOwn'
               ? html`<button className="btn btn-sm btn-primary" onClick=${onRetryOwn}>もう一度</button>`
               : status?.action === 'premium'
-                ? html`<span className="yt-confirm">${isStandalone()
-                    ? html`<button className="btn btn-sm btn-primary" onClick=${() => setHelp(true)}>直し方</button>`
-                    : html`<button className="btn btn-sm btn-primary" onClick=${onLink}>つなぐ</button><button className="btn btn-sm" onClick=${() => setHelp(true)}>くわしく</button>`}<button className="btn btn-sm" onClick=${onPremHide}>あとで</button></span>`
+                ? html`<span className="yt-confirm"><button className="btn btn-sm btn-primary" onClick=${onLink}>広告なしにする</button><button className="btn btn-sm" onClick=${() => setHelp(true)}>くわしく</button><button className="btn btn-sm" onClick=${onPremHide}>あとで</button></span>`
                 : status?.action === 'hostLoad'
                   ? html`<button className="btn btn-sm btn-primary" onClick=${onHostLoad}>この曲の動画にする</button>`
                   : null;
   return html`<${React.Fragment}>
     ${mine || HOST ? null : html`<${VideoBox} yt=${yt} video=${video} mode=${mode} setMode=${setMode} />`}
+    ${mine || HOST ? null : html`<${PremiumAsk} open=${ask} onLink=${onAskLink} onSkip=${onAskSkip} />`}
     ${mine || HOST ? null : html`<${PremiumHelp} open=${help} onClose=${() => setHelp(false)} premium=${yt.ui.premium} songId=${songId} video=${video} onLink=${onLink} onLeave=${onLeave} />`}
     <div className="rec-dock yt-dock">
       ${status ? html`<div className=${cx('yt-status', 'is-' + status.kind)} role="status"><span>${status.text}</span>${act}</div>` : null}
@@ -1228,6 +1265,7 @@ const US_APP = 'https://apps.apple.com/jp/app/userscripts/id1463298887';
 const usScript = () => new URL('./hikigatari-yt.user.js', location.href).href;
 
 let linkedAt = 0; // 最後に「YouTube とつなぐ」をした時刻(結果の記録に添える)
+let askedOnce = false; // この画面を開いてから「広告なしで流しますか」をもう聞いたか
 let linkOff = null; // 戻りを待っている「つなぐ」の後始末(押し直したら前のを外す)
 
 // iPad の Safari(パソコン用の表示)では、m.youtube.com が www.youtube.com へ移り、そのページは「開いた元のタブとのつながりを切る」指定を出す。
@@ -1254,7 +1292,12 @@ export function linkYouTube(onBack, vid) {
     return false;
   }
   linkOff?.();
-  // 一度このタブを離れて(隠れた・ほかの窓に移った)、また戻ってきたときだけ「戻った」とみなす
+  // 戻ってきたかの見分け方(2026-12-17 の記録で、ホーム画面のアプリでは開いた直後に「離れた→戻った」が一瞬で起き、
+  // タップする前に YouTube を閉じていたと分かった):
+  //  ・開いてから2.5秒は何が起きても「戻った」にしない
+  //  ・そのあと、このタブが見えていて一度離れていたら戻った(Safari のタブ)
+  //  ・開いた画面が閉じられたら戻った(ホーム画面のアプリの中の小さなブラウザで「完了」を押したとき)
+  const GRACE = 2500;
   let left = document.visibilityState === 'hidden';
   const away = () => {
     left = true;
@@ -1264,21 +1307,31 @@ export function linkYouTube(onBack, vid) {
       left = true;
       return;
     }
-    if (!left) return;
+    if (Date.now() - t0 < GRACE) return;
+    let closed = false;
+    try {
+      closed = !!w.closed;
+    } catch {}
+    if (!left && !closed) return;
     off();
     linkedAt = Date.now();
-    // 開いたタブとのつながりが残っていたか(切れていると w.closed が true になり、Premium は渡らない)。診断用に送る
-    let severed = null;
-    try {
-      severed = !!w.closed;
-    } catch {}
-    reportPremium({ from: 'link', step: 'back', url, severed, awaySec: Math.round((Date.now() - t0) / 1000) });
+    reportPremium({ from: 'link', step: 'back', url, severed: closed, how: closed ? 'closed' : 'tab', awaySec: Math.round((Date.now() - t0) / 1000) });
     try {
       w.close();
     } catch {}
     onBack?.();
   };
+  // 開いた画面が閉じられたかを見張る(ホーム画面のアプリでは、戻っても focus が来ないことがある)
+  const poll = setInterval(() => {
+    let closed = false;
+    try {
+      closed = !!w.closed;
+    } catch {}
+    if (closed && Date.now() - t0 >= GRACE) back();
+    else if (Date.now() - t0 > 15 * 60e3) off();
+  }, 500);
   const off = () => {
+    clearInterval(poll);
     document.removeEventListener('visibilitychange', back);
     window.removeEventListener('focus', back);
     window.removeEventListener('blur', away);
@@ -1291,12 +1344,33 @@ export function linkYouTube(onBack, vid) {
   return true;
 }
 
+// この画面(このページを開いてから)で、もう「YouTube とつなぐ」をしたか
+export const linkedNow = () => linkedAt > 0;
+
 // YouTube のページ(下にひきがたりの譜面を出す)の住所。#hk= のあとは、下の枠で開くひきがたりの場所
 export const ytPageUrl = (songId, vid) => `https://m.youtube.com/watch?v=${encodeURIComponent(vid)}&noapp=1#hk=${encodeURIComponent('/song/' + songId)}`;
 // ホーム画面のアプリからは Safari で開く(機能拡張は Safari の中でだけ動く)
 export function openOnYouTube(url) {
   if (isStandalone()) location.href = 'x-safari-' + url;
   else if (!window.open(url, '_blank')) location.href = url;
+}
+
+// 最初に流すときに出す「広告なしで流しますか」。押すと YouTube が開くので、1回タップして戻るだけ
+function PremiumAsk({ open, onLink, onSkip }) {
+  const app = isStandalone();
+  return html`<${Sheet} open=${open} onClose=${() => onSkip(false)} title="広告なしで流しますか？">
+    <p className="panel-lead">自分の YouTube Premium をこの画面に届けます。<b>この画面を開いたあと1回だけ</b>でOKです。</p>
+    <ol className="prem-steps prem-steps-big">
+      <li>下のボタンを押すと YouTube が開きます</li>
+      <li>開いたページの<b>何も無いところを1回タップ</b></li>
+      <li>${app ? '左上の「完了」（か「×」）' : '左上の「＜」か、タブの切りかえ'}で戻る → そのまま流れます</li>
+    </ol>
+    <div className="panel-actions">
+      <button className="btn btn-primary btn-lg" onClick=${onLink}>広告なしで流す</button>
+      <button className="btn" onClick=${() => onSkip(false)}>このまま流す</button>
+    </div>
+    <p className="panel-note">開いた YouTube の右上が自分のアカウントでなければ、そこでログインしてから戻ってください（最初の1回だけ）。<button className="link-btn" onClick=${() => onSkip(true)}>今後は聞かない</button></p>
+  </${Sheet}>`;
 }
 
 // premium: true(効いている) | false(届いていない) | null(まだ分からない。曲を流すと分かる)
@@ -1336,23 +1410,24 @@ export function PremiumHelp({ open, onClose, premium = null, songId = null, vide
 
     <div className="panel-field">
       <div className="panel-field-label">いつもの画面のまま、広告なしにする（YouTube とつなぐ）</div>
+      <ol className="prem-steps">
+        <li>下の「<b>広告なしにする</b>」を押す（YouTube が開きます${ipad ? '。iPad では YouTube の「利用規約」のページが開きますが、それで合っています' : ''}。右上が自分のアカウントか見て、違えばそこでログイン）</li>
+        <li>開いた YouTube のページの、<b>何も無いところを1回タップ</b>（リンクや動画は押さない）</li>
+        <li>${app ? '左上の「完了」（か「×」）で閉じて戻る' : ios ? '左上の「＜」か、タブの一覧からひきがたりに戻る' : 'タブを切りかえて、ひきがたりに戻る'}（自動でつながります）</li>
+        <li>曲を流して、下の欄に「<b>Premium</b>」と出れば完了</li>
+      </ol>
+      <div className="row-gap"><button className="btn btn-primary" onClick=${link}>広告なしにする</button></div>
+      <p className="panel-note">設定は変えなくて大丈夫です。つながるのはアプリを閉じるまでなので、次に開いたときは最初に流すときに自動で聞きます。</p>
       ${ios && app
-        ? html`<p className="panel-note">ホーム画面のアプリでは効かないことが多いので、<b>Safari のタブ</b>でひきがたりを開いてから使ってください。曲や設定は、合言葉を1回入れればそのまま戻ります。</p>
+        ? html`<details className="prem-more">
+            <summary>ホーム画面のアプリでうまくいかないとき</summary>
+            <p className="panel-note">Safari のタブでひきがたりを開くと確実です（合言葉を1回入れれば曲や設定はそのまま）。</p>
             <div className="row-gap">
-              <a className="btn btn-primary" href=${'x-safari-' + appUrl}>Safari で開く</a>
+              <a className="btn" href=${'x-safari-' + appUrl}>Safari で開く</a>
               <button className="btn" onClick=${copy}>住所をコピー</button>
             </div>
-            <p className="panel-note">ホーム画面から Safari のタブで開くアイコンも作れます（iOS 26 から）: Safari でひきがたりを開く → 共有 → 「ホーム画面に追加」→ 「<b>Web アプリとして開く</b>」をオフ → 追加。</p>
-            <div className="row-gap"><button className="btn" onClick=${link}>このまま試す（YouTube とつなぐ）</button></div>`
-        : html`<ol className="prem-steps">
-              ${ipad ? html`<li>先に Safari で <a href=${YT_LOGIN} target="_blank" rel="noopener">youtube.com</a> を開き、Premium のアカウントでログインしておく（一度だけ）</li>` : null}
-              <li>下の「<b>YouTube とつなぐ</b>」を押す（YouTube が新しいタブで開きます${ipad ? '。iPad では YouTube の「利用規約」のページが開きますが、それで合っています' : ''}。右上が自分のアカウントか見て、違えばそこでログイン）</li>
-              <li>開いた YouTube のページの、<b>何も無いところを1回タップ</b>（リンクや動画は押さない）</li>
-              <li>${ios ? (ipad ? '左上の「<」か、タブの一覧から' : '画面の下の「<」か、タブの一覧から') : 'タブを切りかえて、'}ひきがたりに戻る（自動でつながります）</li>
-              <li>曲を流して、下の欄に「<b>Premium</b>」と出れば完了</li>
-            </ol>
-            <div className="row-gap"><button className="btn btn-primary" onClick=${link}>YouTube とつなぐ</button></div>
-            <p className="panel-note">設定は変えなくて大丈夫です。つながるのは、このタブを開いているあいだです（Safari を閉じたあとなどにまた「届いていない」と出たら、もう一度押してください）。</p>`}
+          </details>`
+        : null}
     </div>
 
     <div className="panel-field">

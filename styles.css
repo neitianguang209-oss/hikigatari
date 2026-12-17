@@ -5934,3 +5934,4 @@ body:has(.rec-dock) .toast-host {
 .tn-done-dot.is-done i { background: var(--good); border-color: var(--good); color: #fff; font-size: 1rem; }
 .tn-done-dot.is-done small { color: var(--good); font-weight: 700; }
 @media (prefers-reduced-motion: reduce) { .tn-flash { animation: none; } }
+.prem-steps-big li { font-size: 1rem; margin: 4px 0; }
