@@ -118,6 +118,7 @@ export function AsayomiNow() {
     <div className="asn">
       ${row(now.cur, true)}
       ${now.prev && now.prev.key !== now.cur.key ? row(now.prev, false) : null}
+      <a className="btn btn-sm asn-back" href="https://asayomi.github.io/" onClick=${() => seenSet(now.cur.key)}>あさよみに戻る</a>
       <button className="btn btn-ghost asn-close" onClick=${close}>ひきがたりを使う</button>
     </div>
   </${Sheet}>`;

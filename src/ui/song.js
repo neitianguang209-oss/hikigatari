@@ -227,6 +227,23 @@ function SongReady({ song, reload }) {
     };
     return { get, opts: prOpts.on ? prOpts : { only: 'yaku' }, onOpen: (i) => setNoteLine(i) };
   }, [prOpts.on, prOpts.kana, prOpts.ja, prOpts.tip, st.memo, pron.map, yakuOn, yaku.map, parsed]);
+  // 和訳・読み方のオン/オフ(上の段の「和訳」「読み」と、流している間も出る再生バーの上のボタンで共通)
+  const togglePron = () => {
+    if (prOpts.on) {
+      setSt({ pron: { ...prOpts, on: false } });
+      return;
+    }
+    setSt({ pron: { ...prOpts, on: true } });
+    if (!prefs.pronSeen) {
+      setPrefs({ pronSeen: true });
+      toast('英語の行の下に、聞こえ方のカタカナを小さく出します。押すと自分のメモも書けます', { ms: 5000 });
+    }
+  };
+  const toggleYaku = () => {
+    setSt({ yaku: !yakuOn });
+    if (!yakuOn) toast(prefs.yakuSeen ? '和訳を出します' : '英語の行の下に和訳を出します。訳を押すと、言葉の意味や背景が見られます', { ms: prefs.yakuSeen ? 1400 : 4500, tag: 'yaku' });
+    if (!yakuOn && !prefs.yakuSeen) setPrefs({ yakuSeen: true });
+  };
   const saveMemo = (i, v) => {
     const l = parsed.lines[i];
     const k = lineKey(l.segs.map((x) => x.t).join(''));
@@ -968,6 +985,19 @@ function SongReady({ song, reload }) {
 
   // 区間リピートの区間選び: null → { step: 'from' } → { step: 'to', from }
   const [loopSel, setLoopSel] = useState(null);
+  // 区間リピートの「前の範囲」(やめたり選び直したりしたとき、1回で元に戻せるように)
+  const [prevLoop, setPrevLoop] = useState(null);
+  const setLoopKeep = (from, to, opt) => {
+    if (scroll.loop) setPrevLoop(scroll.loop);
+    scroll.setLoop(from, to, opt);
+  };
+  // くり返しをやめる(「元に戻す」の一言つき)
+  const clearLoopUndo = () => {
+    const p = scroll.loop;
+    setLoopKeep(null);
+    setLoopSel(null);
+    if (p) toast('くり返しをやめました', { ms: 6000, tag: 'loopoff', action: { label: '元に戻す', onClick: () => scroll.setLoop(p.from, p.to, { jump: false }) } });
+  };
   const onChord = useCallback((token, line) => setChordTap({ token, line }), []);
   // タップしたコードの名前(転調したところはそのカポでの形)・実際に鳴る音・置き換える前の名前
   const tapInfo = useMemo(() => {
@@ -1048,7 +1078,7 @@ function SongReady({ song, reload }) {
     if (loopSel) {
       if (loopSel.step === 'from') setLoopSel({ step: 'to', from: i });
       else {
-        scroll.setLoop(loopSel.from, i);
+        setLoopKeep(loopSel.from, i, { jump: false });
         setLoopSel(null);
         toast('この区間をくり返します');
       }
@@ -1065,14 +1095,14 @@ function SongReady({ song, reload }) {
     const beat = scroll.starts[i] + tapBar(parsed.lines[i], hit, scroll.durs[i] / beatsPerBar) * beatsPerBar;
     if (music.on) {
       if (!music.syncing) {
-        if (scroll.loop && (i < scroll.loop.from || i > scroll.loop.to)) scroll.setLoop(null);
+        if (scroll.loop && (i < scroll.loop.from || i > scroll.loop.to)) setLoopKeep(null);
         flashLine(i);
       }
       music.tap(hit, beat);
       return;
     }
     // 区間リピート中に区間の外を押したら、リピートはやめてそこから
-    if (scroll.loop && (i < scroll.loop.from || i > scroll.loop.to)) scroll.setLoop(null);
+    if (scroll.loop && (i < scroll.loop.from || i > scroll.loop.to)) setLoopKeep(null);
     flashLine(i);
     // 自分の歌: 押したところから録音が流れる(出だしが切れないよう、ほんの少し手前から)
     scroll.playFrom({ beat, time: recOn && recAnchors.length ? Math.max(0, timeAtBeat(beat, recAnchors, recTl.starts, bpm / 60) - 0.12) : null });
@@ -1104,6 +1134,7 @@ function SongReady({ song, reload }) {
     onSheetTap(e);
   };
   const onSheetTap = (e) => {
+    if (performance.now() - lp.firedAt < 700) return; // 長押しのあとに離したときの click は使わない
     // 見出しなどのボタンはそれぞれの動き。コード名は、歌詞と同じ「そこから流す」(押さえ方は長押し)
     const btn = e.target.closest('button, a, input, select, textarea, .song-head, .strip-top, .mod-mark, .ear-banner');
     if (btn && !btn.classList.contains('chord')) return;
@@ -1122,7 +1153,7 @@ function SongReady({ song, reload }) {
     const r = sectionOf(parsed.lines, i);
     if (!r) return;
     if (loopSel) {
-      scroll.setLoop(r.from, r.to);
+      setLoopKeep(r.from, r.to, { jump: false });
       setLoopSel(null);
       toast(`「${parsed.lines[i].text}」をくり返します`);
     } else if (prefs.tapToStart === false && !scroll.playing) {
@@ -1134,11 +1165,71 @@ function SongReady({ song, reload }) {
   const onLabelTap = useCallback((i) => labelTap.current(i), []);
   const toggleLoop = () => {
     if (scroll.loop || loopSel) {
-      scroll.setLoop(null);
-      setLoopSel(null);
+      clearLoopUndo();
     } else setLoopSel({ step: 'from' });
   };
   const loopRange = loopSel?.step === 'to' ? { from: loopSel.from, to: loopSel.from } : scroll.loop;
+  // 行を長押し → 「ここから」、もう一度別の行を長押し(かタップ) → 「ここまで」。同じ行なら1行だけ
+  const lp = useRef({ timer: 0, x: 0, y: 0, firedAt: 0 }).current;
+  const lpClear = () => {
+    clearTimeout(lp.timer);
+    lp.timer = 0;
+  };
+  useEffect(() => lpClear, []);
+  const loopLongPress = (i) => {
+    if (loopSel?.step === 'to') {
+      const a = Math.min(loopSel.from, i);
+      const b = Math.max(loopSel.from, i);
+      setLoopKeep(a, b, { jump: false });
+      setLoopSel(null);
+      toast(`${a + 1}〜${b + 1}行目をくり返します（▶ で流す）`, { ms: 2600 });
+    } else {
+      setLoopSel({ step: 'to', from: i });
+      toast('ここから。終わりの行を長押し(かタップ)。この1行だけなら、同じ行をもう一度長押し', { ms: 4200 });
+    }
+  };
+  const onSheetPointerDown = (e) => {
+    lpClear();
+    if (e.button > 0 || e.isPrimary === false) return;
+    if (e.target.closest?.('button, a, input, select, textarea, .chord, .song-head, .strip-top, .mod-mark, .ear-banner')) return;
+    const el = e.target.closest?.('.ln[data-i]');
+    if (!el) return;
+    const i = Number(el.dataset.i);
+    const t = parsed.lines[i]?.type;
+    if (!t || t === 'blank') return;
+    lp.x = e.clientX;
+    lp.y = e.clientY;
+    lp.timer = setTimeout(() => {
+      lp.timer = 0;
+      lp.firedAt = performance.now();
+      try {
+        navigator.vibrate?.(10);
+        window.getSelection?.()?.removeAllRanges?.();
+      } catch {}
+      loopLongPress(i);
+    }, 520);
+  };
+  const onSheetPointerMove = (e) => {
+    if (lp.timer && Math.abs(e.clientX - lp.x) + Math.abs(e.clientY - lp.y) > 10) lpClear();
+  };
+  // 始め/終わりを1行ずつ動かす(空行は飛ばす)
+  const adjLoop = (edge, d) => {
+    const L = scroll.loop;
+    if (!L) return;
+    const n = parsed.lines.length;
+    const step = (i) => {
+      let j = i + d;
+      while (j >= 0 && j < n && parsed.lines[j].type === 'blank') j += d;
+      return j >= 0 && j < n ? j : i;
+    };
+    const f = edge === 'from' ? step(L.from) : L.from;
+    const t = edge === 'to' ? step(L.to) : L.to;
+    if (f > t) return;
+    scroll.setLoop(f, t, { jump: false });
+    // 動かした端が画面の外なら見えるところまで寄せる
+    const el = scrollRef.current?.querySelector(`[data-i="${edge === 'from' ? f : t}"]`);
+    if (el && !scroll.playing) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  };
 
   // 「いつもこの押さえ方」で選んだ形(コード名 → フレット)
   const userPicks = prefs.voicingPick || {};
@@ -1186,7 +1277,7 @@ function SongReady({ song, reload }) {
   const capoLabel = instrument === 'guitar' ? (capo === 0 ? 'カポなし' : `カポ ${capo}`) : null;
   const flatForShape = keyPrefersFlat(shapeKey);
 
-  return html`<div className=${cx('song', 'is-' + instrument, inline && 'has-inline', !prefs.showCurrent && 'no-current', scroll.playing && 'is-playing', music.on && !music.dock.mine && music.dock.video && music.dock.mode === 'big' && 'yt-split yt-split-' + (prefs.ytPos === 'bottom' ? 'bottom' : 'top'))}>
+  return html`<div className=${cx('song', 'is-' + instrument, inline && 'has-inline', !prefs.showCurrent && 'no-current', scroll.playing && 'is-playing', pronLayer && 'has-trans', music.on && !music.dock.mine && music.dock.video && music.dock.mode === 'big' && 'yt-split yt-split-' + (prefs.ytPos === 'bottom' ? 'bottom' : 'top'))}>
     <${TopBar} song=${song} onMore=${() => setPanel('more')} onApple=${onApple} onMusic=${onMusic} musicOn=${music.on} />
     <div className="song-controls" role="toolbar" aria-label="表示の設定">
       <span className="inst-seg" role="radiogroup" aria-label="楽器">
@@ -1227,25 +1318,13 @@ function SongReady({ song, reload }) {
         ? html`<button
             className=${cx('chip', prOpts.on && 'is-on')}
             aria-pressed=${!!prOpts.on}
-            onClick=${() => {
-              if (!prOpts.on) {
-                setSt({ pron: { ...prOpts, on: true } });
-                if (!prefs.pronSeen) {
-                  setPrefs({ pronSeen: true });
-                  toast('英語の行の下に、聞こえ方のカタカナ・和訳を出します。押すと自分のメモも書けます', { ms: 5000 });
-                }
-              } else setPanel('pron');
-            }}
-            aria-label="洋楽の読み方（聞こえ方のカタカナ・和訳・メモ）"
+            onClick=${togglePron}
+            aria-label=${prOpts.on ? '読み方（聞こえ方のカタカナ）をやめる' : '読み方（聞こえ方のカタカナ）を出す'}
           >読み<span className="lbl-long">方</span></button>
           <button
             className=${cx('chip', yakuOn && 'is-on', yakuOn && yaku.state === 'busy' && 'is-busy')}
             aria-pressed=${yakuOn}
-            onClick=${() => {
-              setSt({ yaku: !yakuOn });
-              if (!yakuOn) toast(prefs.yakuSeen ? '和訳を出します' : '英語の行の下に和訳を出します。訳を押すと、言葉の意味や背景が見られます', { ms: prefs.yakuSeen ? 1400 : 4500, tag: 'yaku' });
-              if (!yakuOn && !prefs.yakuSeen) setPrefs({ yakuSeen: true });
-            }}
+            onClick=${toggleYaku}
             aria-label="和訳（英語の行の下に日本語の意味）"
           >${yakuOn && yaku.state === 'busy' ? '訳…' : '和訳'}</button>`
         : null}
@@ -1269,7 +1348,14 @@ function SongReady({ song, reload }) {
         className="sheet-scroll"
         ref=${scrollRef}
         onClick=${onSheetClick}
-        onScroll=${() => (touch.scrollAt = performance.now())}
+        onPointerDown=${onSheetPointerDown}
+        onPointerMove=${onSheetPointerMove}
+        onPointerUp=${lpClear}
+        onPointerCancel=${lpClear}
+        onScroll=${() => {
+          touch.scrollAt = performance.now();
+          lpClear();
+        }}
         onTouchStart=${onSheetTouchStart}
         onTouchEnd=${onSheetTouchEnd}
       >
@@ -1330,12 +1416,27 @@ function SongReady({ song, reload }) {
     ${loopSel
       ? html`<div className="loop-banner" role="status">
           <span>
-            ${loopSel.step === 'from' ? 'くり返したい区間の、最初の行をタップ' : '次に、最後の行をタップ（同じ行ならその1行だけ）'}
+            ${loopSel.step === 'from' ? 'くり返したい区間の、最初の行をタップ（長押しでも始められます）' : html`${loopSel.from + 1}行目から。終わりの行をタップ（同じ行ならその1行だけ）`}
             ${loopSel.step === 'from' && hasLabels ? html`<small>「サビ」などの見出しをタップすると、その段落まるごと</small>` : null}
           </span>
+          ${prevLoop && loopSel.step === 'from' ? html`<button className="btn btn-sm" onClick=${() => { setLoopKeep(prevLoop.from, prevLoop.to, { jump: false }); setLoopSel(null); }}>前の範囲</button>` : null}
           <button className="btn btn-sm" onClick=${() => setLoopSel(null)}>やめる</button>
         </div>`
-      : null}
+      : scroll.loop
+        ? html`<div className="loop-banner is-adjust" role="group" aria-label="くり返す範囲">
+            <span className="loop-info"><b>🔁 ${scroll.loop.from + 1}〜${scroll.loop.to + 1}行目</b><small>行を長押しで選び直し</small></span>
+            <span className="loop-adj">
+              <small>始め</small>
+              <button className="btn btn-sm" onClick=${() => adjLoop('from', -1)} aria-label="始めを1行上へ">▲</button>
+              <button className="btn btn-sm" onClick=${() => adjLoop('from', 1)} aria-label="始めを1行下へ">▼</button>
+              <small>終わり</small>
+              <button className="btn btn-sm" onClick=${() => adjLoop('to', -1)} aria-label="終わりを1行上へ">▲</button>
+              <button className="btn btn-sm" onClick=${() => adjLoop('to', 1)} aria-label="終わりを1行下へ">▼</button>
+            </span>
+            ${prevLoop ? html`<button className="btn btn-sm" onClick=${() => { const p = prevLoop; setLoopKeep(p.from, p.to, { jump: false }); }}>前の範囲</button>` : null}
+            <button className="btn btn-sm" onClick=${clearLoopUndo} aria-label="くり返しをやめる">✕</button>
+          </div>`
+        : null}
 
     ${scroll.countdown ? html`<div className="countdown" aria-live="assertive"><span key=${scroll.countdown}>${scroll.countdown}</span></div>` : null}
     ${scroll.playing && scroll.detached ? html`<button className="follow-now" onClick=${scroll.follow}>♪ いま流れている所へ</button>` : null}
@@ -1364,6 +1465,7 @@ function SongReady({ song, reload }) {
     ${music.on ? html`<${MusicDock} ...${music.dock} onPanel=${() => setPanel('music')} onPickOwn=${pickOwn} onRetryOwn=${own.download} onKey=${() => setPanel('key')} />` : null}
 
     <${Transport}
+      lyric=${western ? { yaku: yakuOn, busy: yakuOn && yaku.state === 'busy', pron: !!prOpts.on, onYaku: toggleYaku, onPron: togglePron } : null}
       rec=${recOn}
       onRec=${() => setPanel('rec')}
       music=${music.on}
@@ -1452,7 +1554,7 @@ function SongReady({ song, reload }) {
       memo=${noteLine != null ? pronLayer?.get(noteLine)?.memo : null}
       yk=${noteLine != null ? pronLayer?.get(noteLine)?.yk : null}
       onSave=${(v) => saveMemo(noteLine, v)}
-      onLoop=${() => { scroll.setLoop(noteLine, noteLine); toast('この行をくり返します（▶ で流す）'); }}
+      onLoop=${() => { setLoopKeep(noteLine, noteLine); toast('この行をくり返します（▶ で流す）'); }}
     />
     <${MorePanel}
       open=${panel === 'more'}
@@ -1807,7 +1909,7 @@ function ChordStrip({ names, instrument, onTap, vertical = false, picks = null }
 
 // rec: 自分の録音に合わせているとき(テンポの代わりに「録音」、メトロノームは出さない)
 // music: 原曲の動画に合わせているとき(テンポの代わりに「曲」。曲そのものがテンポなので、メトロノームもカウントも無し)
-function Transport({ scroll, bpm, bpmKnown, click, onClick, onTempo, looping, onLoop, rec = false, onRec, music = false, onMusic, speed = 1, onSpeed }) {
+function Transport({ lyric = null, scroll, bpm, bpmKnown, click, onClick, onTempo, looping, onLoop, rec = false, onRec, music = false, onMusic, speed = 1, onSpeed }) {
   const clocked = rec || music;
   // 速さの −/＋: 流している間(と、変えた直後の少しのあいだ)だけ、再生バーのすぐ上に出す
   const [peek, setPeek] = useState(0);
@@ -1827,8 +1929,14 @@ function Transport({ scroll, bpm, bpmKnown, click, onClick, onTempo, looping, on
     ${showSpeed
       ? html`<div className="speed-pill" role="group" aria-label="スクロールの速さ">
           <button onClick=${() => nudge(-5)} disabled=${pct <= 50} aria-label="5%遅く">−</button>
-          <button className="speed-pill-now" onClick=${onTempo} aria-label="テンポと速さの設定"><small>速さ</small><b>${pct}%</b></button>
+          <button className="speed-pill-now" onClick=${() => (pct !== 100 ? nudge(100 - pct) : onTempo())} aria-label=${pct !== 100 ? '速さを100%に戻す' : 'テンポと速さの設定'}><small>${pct !== 100 ? '戻す' : '速さ'}</small><b>${pct}%</b></button>
           <button onClick=${() => nudge(5)} disabled=${pct >= 150} aria-label="5%速く">＋</button>
+        </div>`
+      : null}
+    ${lyric
+      ? html`<div className="lyric-pill" role="group" aria-label="和訳と読み方">
+          <button className=${cx(lyric.yaku && 'is-on', lyric.busy && 'is-busy')} aria-pressed=${lyric.yaku} onClick=${lyric.onYaku}>${lyric.busy ? '訳…' : '和訳'}</button>
+          <button className=${cx(lyric.pron && 'is-on')} aria-pressed=${lyric.pron} onClick=${lyric.onPron}>読み</button>
         </div>`
       : null}
     <button className="icon-btn" onClick=${scroll.toStart} aria-label="最初に戻る"><${Icon} name="skipBack" /></button>

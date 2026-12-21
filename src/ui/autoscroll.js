@@ -545,7 +545,7 @@ export function useAutoScroll({ scrollRef, lines, bpm, barsPerLine, beatsPerBar,
   };
 
   // 区間リピートを決める/やめる(行の番号。範囲外や逆順も受け付ける)
-  const setLoop = (from, to) => {
+  const setLoop = (from, to, opt = {}) => {
     if (from == null) {
       s.loop = null;
       setLoopState(null);
@@ -555,7 +555,7 @@ export function useAutoScroll({ scrollRef, lines, bpm, barsPerLine, beatsPerBar,
     const hi = Math.max(from, to);
     s.loop = { from: lo, to: hi };
     setLoopState({ from: lo, to: hi });
-    if (!s.playingFlag) jumpToLine(lo);
+    if (!s.playingFlag && opt.jump !== false) jumpToLine(lo);
   };
 
   const toggle = () => (s.playingFlag ? stop() : start());

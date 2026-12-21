@@ -19,7 +19,8 @@ import { mcToSheet } from '../music/mcsheet.js';
 import { alignLines, mcDirect, mcSyncedLines, syncedLines, vocalSpans, mcSpans, tapTime, rankVideos, parseYouTubeId } from '../music/timing.js';
 import { cx, baseTitle, signed, deviceLabel } from '../lib/util.js';
 import { useOwnPlayer, mb, CLOUD_MAX } from './ownaudio.js';
-import { holdPlayback, releasePlayback } from '../lib/sound.js';
+import { holdPlayback, releasePlayback, beginCapture, endCapture } from '../lib/sound.js';
+import { findMusicStart, introByLength } from '../music/introfind.js';
 const html = htm.bind(React.createElement);
 
 const LEAD = 0.12; // 押した文字・コードの出だしが切れないよう、ほんの少しだけ手前から
@@ -54,7 +55,16 @@ export function SpeedChip({ speed, setSpeed, rates, prefKey = 'lastRate', fallba
     } catch {}
     setOpen(true);
   };
+  // − ＋: 選べる速さを1つずつ遅く/速く(タップするたびに隣の速さへ)
+  const sorted = [...rates].sort((a, b) => a - b);
+  const stepTo = (d) => {
+    const nx = d < 0 ? [...sorted].reverse().find((v) => v < speed - 0.001) : sorted.find((v) => v > speed + 0.001);
+    if (nx != null) choose(nx);
+  };
+  const canSlow = sorted.some((v) => v < speed - 0.001);
+  const canFast = sorted.some((v) => v > speed + 0.001);
   return html`<span className="speed-chip">
+    <button className="speed-step" disabled=${disabled || !canSlow} onClick=${() => stepTo(-1)} aria-label="ひとつ遅く">−</button>
     <button
       className=${cx('chip chip-sm rec-speed', speed !== 1 && 'is-on')}
       disabled=${disabled}
@@ -87,6 +97,7 @@ export function SpeedChip({ speed, setSpeed, rates, prefKey = 'lastRate', fallba
       }}
       aria-label=${`${label}（いま ${speed}×。タップで 1× と ${speed !== 1 ? speed : last()}× を切りかえ、長押しで速さを選ぶ）`}
     >${speed === 1 ? '1×' : speed + '×'}</button>
+    <button className="speed-step" disabled=${disabled || !canFast} onClick=${() => stepTo(1)} aria-label="ひとつ速く">＋</button>
     ${open
       ? html`<${React.Fragment}>
           <div className="speed-backdrop" onClick=${() => setOpen(false)}></div>
@@ -187,7 +198,23 @@ function useYouTubeEmbed(videoId, on = {}) {
         r.hiddenAt = performance.now();
         r.bgTries = 0;
         r.bgReported = false;
-      } else if (getPrefs().bgPlay !== false && r.wantPlay && r.ready && r.state === 2) r.p?.playVideo?.();
+      } else {
+        const wasStopped = r.wantPlay && r.ready && r.state === 2;
+        if (getPrefs().bgPlay !== false && wasStopped) r.p?.playVideo?.();
+        // 裏に回っているあいだに端末に止められて、戻っても流れなかったら、1回押すだけで続きから流せる一言を出す
+        // (iPhone は、押した操作のあとでないと動画を流しはじめられない)
+        if (r.hiddenAt > 0) {
+          const hadAt = r.hiddenAt;
+          r.hiddenAt = 0;
+          clearTimeout(r.resumeAsk);
+          r.resumeAsk = setTimeout(() => {
+            if (document.visibilityState !== 'visible' || !r.ready || r.state === 1 || r.state === 3 || r.state === 0) return;
+            if (!(r.wantPlay || wasStopped || performance.now() - hadAt < 3600e3)) return;
+            if (!r.wantPlay && !wasStopped) return;
+            toast('裏で止まりました', { ms: 9000, tag: 'bgstop', action: { label: '▶ 続きから', onClick: () => { r.wantPlay = true; r.p?.playVideo?.(); } } });
+          }, 1600);
+        }
+      }
     };
     document.addEventListener('visibilitychange', onVis);
     window.addEventListener('pagehide', onVis);
@@ -820,8 +847,136 @@ export function useSongMusic({ song, st, setSt, lines, bpm, totalBeats, scrollAp
   const ready = mine ? !!own.rec : !!video;
   // 曲の頭のずれ: その動画で曲が鳴り始める時刻。譜面の時計は「曲の時刻」(= 動画の時刻 − intro)で動かす。
   // 曲の前の映像だけの場面のあいだ、譜面は1行目で待つ。自分の音源(原曲そのもの)と、ほかの動画では 0
-  const intro = !mine && timing?.base === 'yt' && timing.offset && video?.id === timing.vid ? timing.offset : 0;
+  // 「自動で合わせる」で決めた分(fix.intro)があれば、それを先に使う
+  const fixIntro = !mine && fix && typeof fix.intro === 'number' ? fix.intro : null;
+  const intro = fixIntro != null ? fixIntro : !mine && timing?.base === 'yt' && timing.offset && video?.id === timing.vid ? timing.offset : 0;
   const songTime = () => pa.time() - intro;
+
+  // ---- MV の頭のずれを自動で合わせる(動画の音をマイクで聞いて、曲が鳴りはじめた時刻を探す。マイクを押したときだけ使う)
+  const [auto, setAuto] = useState(null); // { state: 'listen' | 'done' | 'fail', text }
+  const autoRun = useRef({ cancel: null });
+  const applyIntro = (sec, text) => {
+    const before = fix ? { intro: typeof fix.intro === 'number' ? fix.intro : null, pts: fix.pts || [], anchors: fix.anchors || [] } : { intro: null, pts: [], anchors: [] };
+    saveFix({ intro: sec, pts: [], anchors: [] });
+    setAuto({ state: 'done', text });
+    toast(text, { ms: 9000, tag: 'intro', action: { label: '元に戻す', onClick: () => { saveFix(before); setAuto(null); } } });
+  };
+  const listenIntro = async () => {
+    if (mine || !video || !yt.ui.ready) {
+      toast('動画の準備ができてから押してください');
+      return;
+    }
+    if (autoRun.current.cancel) return;
+    const md = navigator.mediaDevices;
+    if (!md?.getUserMedia) {
+      setAuto({ state: 'fail', text: 'この端末ではマイクが使えません。「長さから見積もる」を試してください' });
+      return;
+    }
+    scrollApi.current?.stop();
+    setSyncing(false);
+    setAuto({ state: 'listen', text: 'マイクで動画の音を聞いています…（最初から流します。静かな場所で、スピーカーから大きめの音で）' });
+    let stream = null;
+    let ctx = null;
+    let timer = 0;
+    let captured = false;
+    let done = false;
+    const cleanup = () => {
+      clearInterval(timer);
+      try {
+        stream?.getTracks().forEach((t) => t.stop());
+      } catch {}
+      try {
+        ctx?.close?.();
+      } catch {}
+      if (captured) {
+        captured = false;
+        endCapture();
+      }
+      autoRun.current.cancel = null;
+    };
+    const finish = (r, why = '') => {
+      if (done) return;
+      done = true;
+      cleanup();
+      pa.pause();
+      if (r?.start != null) {
+        if (r.start < 1) applyIntro(0, '冒頭の映像は無さそうです（最初から曲が始まっています）');
+        else applyIntro(r.start, `動画の ${r.start} 秒あたりから曲が始まるように合わせました${r.conf === 'high' ? '' : '（少しずれていたら「早く」「遅く」で直せます）'}`);
+      } else {
+        const f = r?.fail || why;
+        setAuto({
+          state: 'fail',
+          text:
+            f === 'quiet'
+              ? '音が小さくて聞き取れませんでした。音量を上げて、イヤホンを外し、スピーカーで流してからもう一度'
+              : f === 'play'
+                ? '動画が流れませんでした。動画の ▶ を1回押してから、もう一度'
+                : f === 'cancel'
+                  ? ''
+                  : f === 'mic'
+                    ? 'マイクを使えませんでした。許可してからもう一度'
+                    : '曲の始まりを見つけられませんでした。「歌に合わせる」で、手で合わせてください',
+        });
+        if (f === 'cancel') setAuto(null);
+      }
+    };
+    autoRun.current.cancel = () => finish(null, 'cancel');
+    try {
+      beginCapture();
+      captured = true;
+      stream = await md.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    } catch {
+      finish(null, 'mic');
+      return;
+    }
+    if (done) {
+      cleanup();
+      return;
+    }
+    try {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      ctx = new Ctx();
+      await ctx.resume?.();
+      const an = ctx.createAnalyser();
+      an.fftSize = 2048;
+      ctx.createMediaStreamSource(stream).connect(an);
+      const buf = new Float32Array(an.fftSize);
+      const series = [];
+      pa.seek(0);
+      pa.play();
+      const t0 = performance.now();
+      timer = setInterval(() => {
+        if (done) return;
+        an.getFloatTimeDomainData(buf);
+        let e = 0;
+        for (let i = 0; i < buf.length; i++) e += buf[i] * buf[i];
+        const vt = pa.time();
+        series.push({ t: vt, db: 10 * Math.log10(e / buf.length + 1e-10) });
+        const el = (performance.now() - t0) / 1000;
+        if (el > 6 && vt < 0.5) return finish(null, 'play');
+        if (el >= 12 && series.length % 20 === 0) {
+          const r = findMusicStart(series);
+          if (r.start != null && r.why === 'rise' && r.conf === 'high' && vt - r.start >= 5) finish(r);
+        }
+        if (el >= 30) finish(findMusicStart(series));
+      }, 50);
+    } catch {
+      finish(null, 'mic');
+    }
+  };
+  useEffect(() => () => autoRun.current.cancel?.(), []);
+  const lengthIntro = () => {
+    const r = introByLength(pa.duration(), (song.durationMs || 0) / 1000);
+    if (!r) {
+      toast('長さから見積もれませんでした（動画か曲の長さが分かりません）');
+      return;
+    }
+    toast(r.note, {
+      ms: 10000,
+      tag: 'intro',
+      action: { label: r.sec > 0 ? `${r.sec}秒で合わせる` : 'このまま', onClick: () => (r.sec > 0 ? applyIntro(r.sec, `冒頭の映像を ${r.sec} 秒として合わせました`) : setAuto(null)) },
+    });
+  };
   const clock =
     on && ready
       ? { time: songTime, seekTime: (t) => pa.seek(t + intro), play: pa.play, pause: pa.pause, ended: pa.ended, duration: () => (pa.duration() || dur) - intro, anchors, bps, sync: syncing }
@@ -843,6 +998,8 @@ export function useSongMusic({ song, st, setSt, lines, bpm, totalBeats, scrollAp
     if (mine || HOST || !isIOS() || askedOnce || linkedNow() || yt.ui.premium === true) return false;
     const p = getPrefs();
     if (p.ytLinkAsk === 'never') return false;
+    // 「つなぐ」を試した・聞いたあとは、アプリを開き直しても12時間は聞かない(つないだ直後にまた同じ画面が出るのを防ぐ)
+    if (Date.now() - (p.ytAskedAt || 0) < 12 * 3600e3) return false;
     // つながなくても Premium が届いていた端末(Safari の設定を変えている人など)は聞かない
     const seen = p.ytPremSeen;
     if (seen && seen.where === deviceLabel() && seen.ok === true && seen.link === false) return false;
@@ -851,6 +1008,7 @@ export function useSongMusic({ song, st, setSt, lines, bpm, totalBeats, scrollAp
   const tap = (hit, beat, opt = {}) => {
     if (!syncing && ready && needAsk()) {
       askedOnce = true;
+      setPrefs({ ytAskedAt: Date.now() });
       setAsk({ hit, beat, opt });
       return;
     }
@@ -1084,7 +1242,15 @@ export function useSongMusic({ song, st, setSt, lines, bpm, totalBeats, scrollAp
       nudge,
       hasTiming: !!timing?.lines,
       anchors: fix?.anchors?.length || 0,
-      resetFix: () => saveFix({ pts: [], anchors: [] }),
+      resetFix: () => {
+        saveFix({ pts: [], anchors: [], intro: null });
+        setAuto(null);
+      },
+      auto,
+      introNow: intro,
+      onAuto: listenIntro,
+      onAutoCancel: () => autoRun.current.cancel?.(),
+      onLength: lengthIntro,
       onSync: startSync,
       speed,
       setSpeed,
@@ -1283,6 +1449,7 @@ export function linkYouTube(onBack, vid) {
   let w = null;
   const url = linkUrl(vid);
   const t0 = Date.now();
+  setPrefs({ ytAskedAt: t0 });
   try {
     w = window.open(url, 'hk-yt-link');
   } catch {}
@@ -1315,6 +1482,8 @@ export function linkYouTube(onBack, vid) {
     if (!left && !closed) return;
     off();
     linkedAt = Date.now();
+    // つないだあとは、「届いていません」の案内も3日、「広告なしで流しますか」も12時間は出さない
+    setPrefs({ ytLinkedAt: linkedAt, ytAskedAt: linkedAt, ytPremHideAt: linkedAt });
     reportPremium({ from: 'link', step: 'back', url, severed: closed, how: closed ? 'closed' : 'tab', awaySec: Math.round((Date.now() - t0) / 1000) });
     try {
       w.close();
@@ -1498,7 +1667,7 @@ function PremiumLine({ songId = null, video = null, onLink = null, onLeave = nul
   </div>`;
 }
 
-export function MusicPanel({ open, onClose, video, mine, own, setSource, onPickOwn, cands, loadCands, pick, pickUrl, pts, nudge, hasTiming, anchors, resetFix, onSync, speed, setSpeed, mode, setMode, src, onOff, onApple, songId, onLink, onLeave }) {
+export function MusicPanel({ open, onClose, video, mine, own, setSource, onPickOwn, cands, loadCands, pick, pickUrl, pts, nudge, hasTiming, anchors, resetFix, auto = null, introNow = 0, onAuto, onAutoCancel, onLength, onSync, speed, setSpeed, mode, setMode, src, onOff, onApple, songId, onLink, onLeave }) {
   const [url, setUrl] = useState('');
   useEffect(() => {
     if (open && !mine) loadCands();
@@ -1552,6 +1721,18 @@ export function MusicPanel({ open, onClose, video, mine, own, setSource, onPickO
             </div>`
           : null}
     </div>
+
+    ${mine
+      ? null
+      : html`<div className="panel-field">
+          <div className="panel-field-label">MV の頭のずれ（冒頭の映像）<b className=${cx('speed-now', introNow > 0 && 'is-on')}>${introNow > 0 ? `冒頭 ${introNow.toFixed(1)}秒` : ''}</b></div>
+          <div className="row-gap">
+            <button className="btn btn-primary" disabled=${!video || auto?.state === 'listen'} onClick=${() => onAuto?.()}>${auto?.state === 'listen' ? '聞いています…' : '自動で合わせる（マイク）'}</button>
+            <button className="btn" disabled=${!video || auto?.state === 'listen'} onClick=${() => onLength?.()}>長さから見積もる</button>
+            ${auto?.state === 'listen' ? html`<button className="btn btn-ghost" onClick=${() => onAutoCancel?.()}>やめる</button>` : null}
+          </div>
+          <p className="panel-note ${auto?.state === 'fail' ? 'is-warn' : ''}">${auto?.text || 'MV は、曲が始まる前に映像だけの場面があって、譜面が先に進んでしまうことがあります。「自動で合わせる」は、動画を最初から流して、スピーカーの音をマイクで約10〜30秒聞き、曲が鳴りはじめた所を探します（マイクを使うので、録音中のボイスメモは止まります。決めた分は動画ごとに覚えます）。'}</p>
+        </div>`}
 
     <div className="panel-field">
       <div className="panel-field-label">曲と譜面がずれるとき<b className=${cx('speed-now', fixed && 'is-on')}>${hasTiming ? offTxt : anchors ? `${anchors}か所で合わせています` : ''}</b></div>

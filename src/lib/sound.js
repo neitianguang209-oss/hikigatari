@@ -5,6 +5,15 @@ let ctx = null;
 let holders = 0;
 let keepAlive = null;
 let capturing = 0; // マイクを使っている数(チューナー・耳コピ)
+// 「ほかの録音・音を止めない」(設定): 流している間も 'ambient'(ほかのアプリの音・ボイスメモの録音と混ざる)のままにする。
+// 'playback' にすると iPhone は、録音中のボイスメモなど、ほかのアプリの音を止めてしまう(マナーモードのときは鳴らなくなる)
+const mixMode = () => {
+  try {
+    return !!JSON.parse(localStorage.getItem('hk.prefs') || '{}').mixAudio;
+  } catch {
+    return false;
+  }
+};
 
 export function audioCtx() {
   if (!ctx || ctx.state === 'closed') ctx = new (window.AudioContext || window.webkitAudioContext)();
@@ -21,7 +30,7 @@ export function audioCtx() {
 function applySession() {
   try {
     if (!navigator.audioSession) return;
-    navigator.audioSession.type = capturing ? 'play-and-record' : holders ? 'playback' : 'ambient';
+    navigator.audioSession.type = capturing ? 'play-and-record' : holders && !mixMode() ? 'playback' : 'ambient';
   } catch {}
 }
 applySession();
@@ -29,7 +38,7 @@ applySession();
 // ロック画面・コントロールセンターに出す曲の情報と ▶/❚❚(画面を消して流しているときに使う)
 export function setNowPlaying(info, { onPlay, onPause } = {}) {
   const ms = navigator.mediaSession;
-  if (!ms) return;
+  if (!ms || (info && mixMode())) return; // ほかの音を止めない設定のときは、ロック画面の「再生中」を横取りしない
   try {
     if (!info) {
       ms.playbackState = 'none';
@@ -79,7 +88,7 @@ export function holdPlayback() {
   holders++;
   try {
     if (navigator.audioSession) applySession();
-    else {
+    else if (!mixMode()) {
       if (!keepAlive) {
         keepAlive = new Audio(silentUrl());
         keepAlive.loop = true;

@@ -2219,9 +2219,12 @@ code {
 }
 
 .ln.in-loop {
-  background: color-mix(in srgb, var(--accent) 8%, transparent);
-  box-shadow: inset 3px 0 0 var(--accent);
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
+  box-shadow: inset 4px 0 0 var(--accent);
   border-radius: 0;
+}
+.ln {
+  -webkit-touch-callout: none;
 }
 .ln.in-loop.loop-start {
   border-top-left-radius: 10px;
@@ -2259,6 +2262,25 @@ code {
   font-size: 0.88rem;
   box-shadow: var(--shadow-lg);
   animation: toast-in 0.2s ease-out;
+}
+.loop-banner.is-adjust {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  row-gap: 6px;
+}
+.loop-banner .loop-info {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.loop-banner .loop-adj {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.loop-banner .loop-adj small {
+  display: inline;
+  margin: 0 2px 0 4px;
 }
 .loop-banner .btn {
   flex: none;
@@ -5487,6 +5509,7 @@ body:has(.rec-dock) .toast-host {
 .asn-title { font-size: 17px; font-weight: 700; line-height: 1.45; }
 .asn-item.is-main .btn { width: 100%; min-height: 56px; font-size: 17px; }
 .asn-close { justify-self: center; }
+.asn-back { justify-self: center; text-decoration: none; }
 
 /* ---------------------------------------------------------------- 数字の幅をそろえる・曲名の注記・アーティスト名・キー */
 .tempo-num,
@@ -5825,6 +5848,27 @@ body:has(.rec-dock) .toast-host {
   flex: none;
   display: inline-flex;
 }
+.speed-chip {
+  align-items: center;
+  gap: 2px;
+}
+.speed-step {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font: 700 1.05rem/1 var(--chord-font);
+  cursor: pointer;
+}
+.speed-step:disabled {
+  opacity: 0.3;
+}
+.speed-step:active:not(:disabled) {
+  background: var(--surface-2);
+}
 .speed-chip .rec-speed {
   -webkit-touch-callout: none;
   user-select: none;
@@ -5935,3 +5979,41 @@ body:has(.rec-dock) .toast-host {
 .tn-done-dot.is-done small { color: var(--good); font-weight: 700; }
 @media (prefers-reduced-motion: reduce) { .tn-flash { animation: none; } }
 .prem-steps-big li { font-size: 1rem; margin: 4px 0; }
+
+/* ---- 洋楽: 英語の歌詞と和訳をはっきり、読み方・コツ・メモは小さく控えめに(v1.44) */
+.song.has-trans .ln .ly { font-weight: 600; }
+.ln-pron { gap: 0; margin: -1px 0 8px; }
+.ln-pron .pr-ja,
+.ln-pron.is-yaku .pr-ja { order: -1; font-size: 0.9em; font-weight: 600; color: var(--text); opacity: 1; line-height: 1.5; margin-bottom: 1px; }
+.ln-pron .pr-kana { font-size: 0.62em; font-weight: 500; color: var(--muted); letter-spacing: 0.01em; }
+.ln-pron .pr-note { font-size: 0.62em; font-weight: 500; color: var(--muted); }
+.ln-pron .pr-tip { font-size: 0.58em; color: var(--muted); opacity: 0.8; }
+.ln-pron .pr-more { font-size: 0.7em; }
+/* 再生バーの上の「和訳」「読み」(流している間も切りかえられる) */
+.lyric-pill {
+  position: absolute;
+  left: 12px;
+  bottom: calc(100% + 10px);
+  display: flex;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.14);
+  overflow: hidden;
+  z-index: 5;
+}
+.lyric-pill button {
+  min-width: 58px;
+  height: 40px;
+  padding: 0 14px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: 700 0.9rem/1 inherit;
+  font-family: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.lyric-pill button + button { border-left: 1px solid var(--border); }
+.lyric-pill button.is-on { background: var(--accent); color: var(--on-accent); }
+.lyric-pill button.is-busy { opacity: 0.7; }

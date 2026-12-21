@@ -166,6 +166,7 @@ export function Settings() {
       <${Switch} label="スタート前に1小節カウント" hint="メトロノームを鳴らしているときだけ、4・3・2・1 と数えてから始まります。鳴らしていないときは、押したらすぐ流れます" checked=${p.countIn} onChange=${(v) => set({ countIn: v })} />
       ${HOST ? null : html`<${PremiumRow} />`}
       <${Switch} label="アプリを閉じても曲を流す" hint="原曲の動画を流している途中でホームに戻ったり画面を消したりしても、止めずに流しつづけます（YouTube Premium のアカウントで。端末によっては止まることがあります。自分の音源はいつも流れます）" checked=${p.bgPlay !== false} onChange=${(v) => set({ bgPlay: v })} />
+      <${Switch} label="ボイスメモなど、ほかの録音・音を止めない" hint="オンにすると、原曲やクリック音を「ほかの音と混ぜる」形で鳴らし、録音中のボイスメモを止めません（そのかわり、マナーモードのときは原曲が鳴りません。スマホ・iPad の実機でお試しください）。オフのときも、譜面を見るだけなら音は使いません" checked=${!!p.mixAudio} onChange=${(v) => set({ mixAudio: v })} />
       <${Switch} label="クリック音（メトロノーム）" hint="曲ごとにも切り替えられます" checked=${p.click} onChange=${(v) => set({ click: v })} />
       <${Switch} label="小節線を表示" checked=${p.showBars} onChange=${(v) => set({ showBars: v })} />
       <${Switch} label="今の行に色を付ける" hint="自動スクロール中、今の行を黄色くします" checked=${!!p.showCurrent} onChange=${(v) => set({ showCurrent: v })} />
