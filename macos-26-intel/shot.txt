@@ -1,0 +1,12 @@
+Detected file type from extension: PNG
+Note: No display specified. Defaulting to display: FC9B57E1-21E5-452B-B999-A8FE7C3D2784 (screenID: 1, name: LCD)
+Wrote screenshot to: /Users/runner/work/hikigatari/hikigatari/ios/out/phone.png
+Detected file type from extension: PNG
+Note: No display specified. Defaulting to display: FC9B57E1-21E5-452B-B999-A8FE7C3D2784 (screenID: 1, name: LCD)
+Wrote screenshot to: /Users/runner/work/hikigatari/hikigatari/ios/out/phone-login.png
+Detected file type from extension: PNG
+Note: No display specified. Defaulting to display: EF90E630-AAAA-488B-B7EF-DDF6E944B5A1 (screenID: 1, name: LCD)
+Wrote screenshot to: /Users/runner/work/hikigatari/hikigatari/ios/out/pad.png
+Detected file type from extension: PNG
+Note: No display specified. Defaulting to display: EF90E630-AAAA-488B-B7EF-DDF6E944B5A1 (screenID: 1, name: LCD)
+Wrote screenshot to: /Users/runner/work/hikigatari/hikigatari/ios/out/pad-login.png

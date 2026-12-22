@@ -1,0 +1,20 @@
+{
+  "again" : true,
+  "end" : "おわり",
+  "frame" : {
+    "host" : "www.youtube.com",
+    "names" : [
+      "HKTEST",
+      "PREF"
+    ],
+    "top" : false,
+    "ua" : "Mozilla\/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit\/605.1.15 (KHTML, like Gecko) Version\/26.5 Mobile\/15E148 Safari\/604.1",
+    "v" : "CgtBVEt5R2RzdzIwdy"
+  },
+  "how" : "both",
+  "ios" : "26.5",
+  "pass" : true,
+  "passed" : true,
+  "step" : 3,
+  "sw" : true
+}
