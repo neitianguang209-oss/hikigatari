@@ -83,7 +83,7 @@ jobs:
 
   app:
     name: 本番のアプリを作る
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 20
     env:
       GH_TOKEN: ${{ github.token }}
