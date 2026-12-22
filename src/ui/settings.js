@@ -12,8 +12,7 @@ import { formatAgo, downloadFile, cx } from '../lib/util.js';
 import { listStored, removeStored, mbText } from '../lib/mediastore.js';
 import { ownCloud } from './ownaudio.js';
 import { APP_VERSION } from '../config.js';
-import { PremiumHelp, BarSteps, openedIn, seenPremium } from './premium.js';
-import { HAS_FULL, leaveFull } from './fullscreen.js';
+import { PremiumHelp, openedIn, seenPremium } from './premium.js';
 import { HOST } from '../lib/host.js';
 const html = htm.bind(React.createElement);
 
@@ -101,18 +100,6 @@ function PremiumRow() {
   </${Row}>`;
 }
 
-// iPhone・iPad の Safari で、アドレス欄などのバーを丸ごと消す(fullscreen.js)
-function BarRow({ on, set }) {
-  const [open, setOpen] = useState(false);
-  if (HAS_FULL)
-    return html`<${Switch} label="バーを消して画面いっぱいに出す" hint="画面のどこかを1回押すと、アドレス欄などのバーが消えます。左上の × を押すか、下へ速くなぞると戻ります" checked=${on} onChange=${(v) => { set({ full: v }); if (!v) leaveFull(); }} />`;
-  if (openedIn() !== 'safari') return null;
-  return html`<${Row} label="下のバーを丸ごと消す" hint="iPhone の設定で切り替えを1つオンにすると、広告なしのまま、ホーム画面のアプリのように画面いっぱいにできます">
-    <button className="btn btn-sm" onClick=${() => setOpen(true)}>やり方</button>
-    <${Sheet} open=${open} onClose=${() => setOpen(false)} title="下のバーを丸ごと消す"><${BarSteps} /></${Sheet}>
-  </${Row}>`;
-}
-
 function Row({ label, hint, children }) {
   return html`<div className="set-row"><div className="set-row-text"><span>${label}</span>${hint ? html`<small>${hint}</small>` : null}</div><div className="set-row-ctl">${children}</div></div>`;
 }
@@ -179,7 +166,6 @@ export function Settings() {
       </${Row}>
       <${Switch} label="スタート前に1小節カウント" hint="メトロノームを鳴らしているときだけ、4・3・2・1 と数えてから始まります。鳴らしていないときは、押したらすぐ流れます" checked=${p.countIn} onChange=${(v) => set({ countIn: v })} />
       ${HOST ? null : html`<${PremiumRow} />`}
-      ${HOST ? null : html`<${BarRow} on=${p.full !== false} set=${set} />`}
       <${Switch} label="アプリを閉じても曲を流す" hint="原曲の動画を流している途中でホームに戻ったり画面を消したりしても、流しつづけます（曲の画面の下に「Premium」と出ているときだけ。止まったら、ロック画面の ▶ で続きから。自分の音源はいつも流れます）" checked=${p.bgPlay !== false} onChange=${(v) => set({ bgPlay: v })} />
       <${Switch} label="ボイスメモなど、ほかの録音・音を止めない" hint="オンにすると、原曲やクリック音を「ほかの音と混ぜる」形で鳴らし、録音中のボイスメモを止めません（そのかわり、マナーモードのときは原曲が鳴りません。スマホ・iPad の実機でお試しください）。オフのときも、譜面を見るだけなら音は使いません" checked=${!!p.mixAudio} onChange=${(v) => set({ mixAudio: v })} />
       <${Switch} label="クリック音（メトロノーム）" hint="曲ごとにも切り替えられます" checked=${p.click} onChange=${(v) => set({ click: v })} />

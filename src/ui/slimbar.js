@@ -4,13 +4,12 @@
 // いくらなぞっても縮まなかった。そこで、バーが出ているあいだだけ譜面の枠の動きを止め、指の動きをページそのものに受けさせて、
 // 動いた分をそのまま譜面に写す(見た目はふつうに譜面が動く)。縮んだら、いつもの「枠の中で動く」に戻す。
 // こうすると、縮んだあとは譜面を戻してもページは動かないので、バーが出てこない(バーを押すと元に戻り、次になぞったときまた縮む)。
-// バーを丸ごと消せる端末(全画面の仕組みがある iPad と、機能フラグをオンにした iPhone)では fullscreen.js が働き、こちらは休む。
+// 全画面(Fullscreen API)でバーを丸ごと消す形は v1.47 で作り、iPhone の実機でも動いたが、端末が出す黒い帯と × が邪魔で本人が不採用(v1.48 で外した)。
 // 縮んだかどうかは、画面の高さ(innerHeight)が増えたかで見分ける。実機での値は hikigatari_premtest に from:'bar' で残す
 import { useLayoutEffect } from 'react';
 import { HOST } from '../lib/host.js';
 import { getPrefs, setPrefs } from '../lib/prefs.js';
 import { openedIn, reportPremium } from './premium.js';
-import { useFull } from './fullscreen.js';
 import { toast } from './common.js';
 
 const START = 300; // ページの、はじめの位置(下へなぞったとき=譜面を戻すときのための余裕。いちばん上だと「引っぱって読み直し」になる)
@@ -35,10 +34,9 @@ function sizes() {
 let reported = false;
 
 export function useSlimBar(scrollRef) {
-  const { works: full } = useFull();
   // 画面を抜けるときの後片づけを、ブラウザが前の画面の位置を戻すより先に済ませたいので useLayoutEffect
   useLayoutEffect(() => {
-    if (!CAN_SLIM || full) return;
+    if (!CAN_SLIM) return;
     const root = document.documentElement;
     let armed = false;
     let touching = false;
@@ -139,7 +137,7 @@ export function useSlimBar(scrollRef) {
       hint = setTimeout(() => {
         if (!armed) return;
         setPrefs({ slimHint: (getPrefs().slimHint || 0) + 1 });
-        toast('譜面を上へなぞると、下のバーが縮みます（丸ごと消す方法は 設定 にあります）', { ms: 5000 });
+        toast('譜面を上へなぞると、下のバーが縮みます', { ms: 4000 });
       }, 1500);
 
     return () => {
@@ -154,5 +152,5 @@ export function useSlimBar(scrollRef) {
       root.classList.remove('slimbar', 'slim-armed');
       window.scrollTo(0, 0);
     };
-  }, [full]);
+  }, []);
 }

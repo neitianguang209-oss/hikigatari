@@ -36,9 +36,6 @@ export const DEFAULT_PREFS = {
   lastRateOwn: 0.7, // 同じ(自分の音源)
   lastRateRec: 0.8, // 同じ(自分の録音)
   ytGuideHideAt: 0, // Premium の準備の案内で「あとで」を押した時刻(2週間は出さない)
-  full: true, // iPhone・iPad の Safari で、画面を押したら全画面にしてバーを消す(仕組みのある端末だけ。fullscreen.js)
-  fullHint: 0, // 「バーを消しました」を出した回数(1回だけ)
-  fullSwipeHint: 0, // 「下へ速くなぞるとバーが戻る」を出した回数(2回まで)
   slimHint: 0, // 「譜面を上へなぞると、下のバーが縮みます」を出した回数(2回まで)
   mixAudio: false, // ほかのアプリの音・録音(ボイスメモなど)を止めない。原曲は「ほかの音と混ぜる」扱いで流す(マナーモードでは鳴らない)
   ytPremSeen: null, // 原曲の動画に自分の YouTube Premium が届いていたか(この端末で最後に分かったもの) { ok, where, at }

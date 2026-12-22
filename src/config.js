@@ -8,4 +8,4 @@ export const AUDIO_FN_URL = 'https://gzayrjlhruhvklsidraw.supabase.co/functions/
 // 「埋め込んだ YouTube に自分の Premium が届いたか」の試し結果を送る先(書き込みだけできる診断用の表 hikigatari_premtest)
 export const SB_URL = 'https://gzayrjlhruhvklsidraw.supabase.co';
 export const SB_PK = 'sb_publishable_-sNQxpwsU7JxhPF9S2vn5A_-CCTqQZL';
-export const APP_VERSION = '1.47.0';
+export const APP_VERSION = '1.48.0';

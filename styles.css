@@ -6039,11 +6039,3 @@ body:has(.rec-dock) .toast-host {
   /* バーが出ているあいだ: 譜面の枠は動かさず、指の動きをページに渡す */
   .slim-armed .sheet-scroll { overflow-y: hidden; overscroll-behavior-y: auto; }
 }
-
-/* ---- 全画面でバーを丸ごと消す(v1.47。src/ui/fullscreen.js)
-   端末が左上に × を出す(幅およそ60px)ので、「戻る」などを右へずらして押しまちがいを防ぐ */
-.is-full .song-top { padding-left: calc(84px + env(safe-area-inset-left)); }
-.is-full .page-top,
-.is-full .home-top,
-.is-full .search-top { padding-left: max(0px, calc(74px + env(safe-area-inset-left) - max(0px, (100vw - 760px) / 2))); }
-.is-full .page-top-spacer { width: 0; }

@@ -156,7 +156,7 @@ export function SongPage({ id }) {
 // ---------------------------------------------------------------- 上のバー
 
 // onMusic: 「原曲」ボタン = 曲と合わせる(原曲の動画をアプリの中で流す)の入り切り。譜面を読み込む前は Apple Music を開く(onApple)
-function TopBar({ song, onMore, onApple, onMusic = null, musicOn = false, onTop = null }) {
+function TopBar({ song, onMore, onApple, onMusic = null, musicOn = false }) {
   const toggleFav = () => {
     const on = !song.fav;
     lib.patch(song.id, { fav: on, favAt: on ? Date.now() : song.favAt });
@@ -164,7 +164,7 @@ function TopBar({ song, onMore, onApple, onMusic = null, musicOn = false, onTop 
   };
   return html`<header className="song-top">
     <button className="icon-btn" onClick=${() => back('/')} aria-label="戻る"><${Icon} name="back" /></button>
-    <div className="song-title" onClick=${onTop}>
+    <div className="song-title">
       <div className="t">${song.title || '無題'}${titleNote(song) ? html`<span className="title-note">${titleNote(song)}</span>` : null}</div>
       <div className="a">${song.artist || ''}</div>
     </div>
@@ -1280,7 +1280,7 @@ function SongReady({ song, reload }) {
   const flatForShape = keyPrefersFlat(shapeKey);
 
   return html`<div className=${cx('song', 'is-' + instrument, inline && 'has-inline', !prefs.showCurrent && 'no-current', scroll.playing && 'is-playing', pronLayer && 'has-trans', music.on && !music.dock.mine && music.dock.video && music.dock.mode === 'big' && 'yt-split yt-split-' + (prefs.ytPos === 'bottom' ? 'bottom' : 'top'))}>
-    <${TopBar} song=${song} onMore=${() => setPanel('more')} onApple=${onApple} onMusic=${onMusic} musicOn=${music.on} onTop=${() => !scroll.playing && glideTo(scrollRef.current, 0)} />
+    <${TopBar} song=${song} onMore=${() => setPanel('more')} onApple=${onApple} onMusic=${onMusic} musicOn=${music.on} />
     <div className="song-controls" role="toolbar" aria-label="表示の設定">
       <span className="inst-seg" role="radiogroup" aria-label="楽器">
         ${[
