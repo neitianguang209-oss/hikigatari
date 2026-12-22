@@ -9,19 +9,14 @@ final class SelfTestController: UIViewController, WKNavigationDelegate, WKScript
     private var web: WKWebView!
     private var step = 0
     private var out: [String: Any] = [:]
-    private let how = ProcessInfo.processInfo.environment["HK_HOW"] ?? "bound"
+    private let how = ProcessInfo.processInfo.environment["HK_HOW"] ?? "both"
+    private let again = ProcessInfo.processInfo.environment["HK_AGAIN"] == "1" // 閉じて開き直したあと(印は付け直さない)
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        let c = Web.config(bound: how == "bound")
-        if how == "itpoff" {
-            let s = NSSelectorFromString("_setResourceLoadStatisticsEnabled:")
-            out["canItpOff"] = c.websiteDataStore.responds(to: s)
-            if let m = class_getInstanceMethod(WKWebsiteDataStore.self, s) {
-                typealias F = @convention(c) (AnyObject, Selector, Bool) -> Void
-                unsafeBitCast(method_getImplementation(m), to: F.self)(c.websiteDataStore, s, false)
-            }
-        }
+        let c = Web.config(bound: how == "both")
+        out["pass"] = Web.passage
+        out["ios"] = UIDevice.current.systemVersion
         // YouTube の枠の中から見える印の名前と、サーバーが返した「この人の番号」
         let js = """
         if (/youtube\\.com$/.test(location.host)) setTimeout(() => {
@@ -36,7 +31,9 @@ final class SelfTestController: UIViewController, WKNavigationDelegate, WKScript
         web.navigationDelegate = self
         view.addSubview(web)
         out["how"] = how
-        web.load(URLRequest(url: URL(string: "https://m.youtube.com/")!))
+        out["again"] = again
+        step = again ? 1 : 0
+        web.load(URLRequest(url: again ? Web.home : URL(string: "https://m.youtube.com/")!))
         DispatchQueue.main.asyncAfter(deadline: .now() + 60) { self.finish("時間切れ") }
     }
 

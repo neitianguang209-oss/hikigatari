@@ -19,7 +19,7 @@ final class WebController: UIViewController {
 
         let c = Web.config(bound: true)
         // web 版が「専用アプリの中で動いている」と分かるための印
-        let mark = "if(location.host==='\(Web.host)')window.hkNative={v:1,build:'\(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "")'};"
+        let mark = "if(location.host==='\(Web.host)')window.hkNative={v:1,pass:\(Web.passage),build:'\(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "")'};"
         c.userContentController.addUserScript(WKUserScript(source: mark, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         c.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "hk")
 

@@ -28,12 +28,12 @@ targets:
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UIBackgroundModes: [audio]
-        # この2つのサイトのあいだでは、ログインの受け渡しを止めない(Apple が用意している正式な書き方)。
-        # ひきがたりの中にはめ込んだ YouTube に、自分の YouTube Premium が届くようにするため
+        # この2つのサイトのページを、このアプリの「身内」にする。電波が弱いときも開けるしくみ(Service Worker)は、身内のページでだけ使える
         WKAppBoundDomains: [neitianguang209-oss.github.io, youtube.com]
         NSMicrophoneUsageDescription: チューナー・耳コピ・曲の頭合わせで、まわりの音を聞くために使います
         NSCameraUsageDescription: 自分の歌の動画を、その場で撮って選ぶときに使います
         NSPhotoLibraryAddUsageDescription: 作った動画や音を、写真に保存するときに使います
+        # 設定アプリに「サイト越えトラッキングを許可」の切り替えを出す(Web.swift の passage が効かないときの控え)
         NSCrossWebsiteTrackingUsageDescription: ひきがたりの中の YouTube に、自分の YouTube Premium のログインを届けるために使います
     settings:
       base:

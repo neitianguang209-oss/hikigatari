@@ -34,7 +34,8 @@
   - **Premium(広告なし)**(`src/ui/premium.js`): 埋め込みに自分の YouTube のログインが届くと、広告が消え、裏でも流せる。届いたかは `getVideoData().backgroundable` で見分け、下の欄に「Premium」と出す(調べた結果は表 `hikigatari_premtest` に残る)。届くかどうかは開き方で決まる
     - パソコンの Chrome: 届く(2026-12-22 に確認)
     - iPhone・iPad のホーム画面アプリ(「Web アプリとして開く」オン)・LINE などの中: 届かない(記録は全部 false。「つなぐ」をしても同じ)。ホーム画面アプリには「サイト越えトラッキングを防ぐ」の切りかえが無いため
-    - iPhone・iPad の Safari・Chrome のタブ: その設定をオフ(Chrome は「許可」をオン)にして、**ブラウザを一度終わらせてから**開くと届く見込み(設定は起動時に1回だけ読まれる。WebKit のソースで確認、実機は未確認)。アプリの中の「準備する」が、開き方に合わせてこの手順を出す。最後に「Web アプリとして開く」をオフにしたアイコンを作れば、次からは押すだけ
+    - iPhone・iPad の Safari・Chrome のタブ: その設定をオフ(Chrome は「許可」をオン)にして、**ブラウザを一度終わらせてから**開くと届く(設定は起動時に1回だけ読まれる。iPhone の Safari は 2026-12-22 に実機の記録で確認。iPad は未確認)。アプリの中の「準備する」が、開き方に合わせてこの手順を出す。最後に「Web アプリとして開く」をオフにしたアイコンを作れば、次からは押すだけ
+    - iPhone・iPad の**専用アプリ**(`ios/`。下の「専用アプリ」): 下のバーが無く、アプリの中で YouTube に1回ログインするだけ。ホーム画面アプリと違い、アプリの側で「ログインの受け渡しを止めない」と決められる
     - `youtube-nocookie.com` はログインがいっさい届かないので使わない(前は使っていた)
     - 設定を変えない方法: YouTube のページの下に譜面を出す台本 `hikigatari-yt.user.js`(Safari の機能拡張 Userscripts)。Premium はページのロゴの種類(`YOUTUBE_PREMIUM_LOGO`)で見分ける。スマホ版が音を消して始めた動画は、譜面を押したときに音を出す
   - **下のバーを縮める**(`src/ui/slimbar.js`): iPhone の Safari・Chrome のタブでは、曲の画面で譜面を上へなぞるとアドレス欄のバーが縮む。Safari はページそのものが動いたときだけ縮めるので、バーが出ているあいだだけページを動かして譜面に写し、縮んだらいつもの作りに戻す。縮んだかの記録は `hikigatari_premtest` の `from:'bar'`(`fs` は全画面の仕組みがその端末にあるか)
@@ -87,6 +88,15 @@
 4. Apple Music との連携はアプリ内の **設定 → Apple Music** の手順どおり（ショートカットは Safari で開くので、Safari でも一度つないでおく）
 
 PC・iPad のキーボードやフットペダル: スペース＝自動スクロールの開始/停止、↓ / PageDown＝次の行（止まっているときは画面送り）、↑ / PageUp＝前の行、→ ←＝スクロールの速さを2%ずつ上げ下げ。
+
+## iPhone・iPad の専用アプリ（`ios/`）
+
+いまの web 版を、バーの無い画面いっぱいに出すだけの小さなアプリ。中身は公開中の web 版そのものなので、`src/` を直して公開すればアプリにも届く（アプリの入れ直しは要らない）。
+
+- **広告なし**: アプリの設定（`ios/project.yml` の `WKAppBoundDomains`）で、ひきがたりと youtube.com のあいだだけログインの受け渡しを止めないようにしてある。アプリの中で YouTube に1回ログインすると、はめ込んだ動画に自分の Premium が届く。広告を消す・飛ばす仕組みは入れていない
+- **組み立て**: Mac は使わない。`ios/` を直して push すると GitHub Actions（`.github/workflows/ios.yml`）が組み立て、Releases の「ios」に `hikigatari.ipa` を置く。続けてシミュレーターで確かめ（`SelfTest.swift`。YouTube の印がはめ込んだ枠まで届くか）、結果と画面の写真を `ios-test` の枝に置く
+- **入れ方**: パソコンの Sideloadly で、自分の Apple ID を使って入れる。無料の Apple ID だと7日で切れるので、Sideloadly の自動更新（パソコンがついていて同じ Wi-Fi のとき）を使う
+- web 側は `window.hkNative` でアプリの中だと分かる（`src/ui/premium.js` の `NATIVE`）。ログインの画面は `webkit.messageHandlers.hk` に頼んで出す
 
 ## 構成
 

@@ -15,9 +15,72 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  test:
+    name: 確かめる ${{ matrix.how }}・${{ matrix.on }}
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        # both = 本番と同じ形 / plain = WKAppBoundDomains を抜いた形(比べるため)
+        how: [both, plain]
+        on: [macos-26, xcode-27]
+    defaults:
+      run:
+        working-directory: ios
+    steps:
+      - uses: actions/checkout@v4
+      - name: シミュレーター用に作る
+        run: |
+          (xcrun simctl list devices available > /dev/null &) || true
+          brew install --quiet xcodegen
+          xcodegen generate
+          mkdir -p out
+          xcodebuild -version > out/xcode.txt
+          xcodebuild -project Hikigatari.xcodeproj -scheme Hikigatari -sdk iphonesimulator -configuration Release \
+            -derivedDataPath build SWIFT_ACTIVE_COMPILATION_CONDITIONS=SELFTEST build > out/build.log 2>&1 || { grep "error:" out/build.log | sort -u; exit 1; }
+      - name: YouTube の印が枠の中まで届くか
+        run: |
+          APP=build/Build/Products/Release-iphonesimulator/Hikigatari.app
+          [ "${{ matrix.how }}" = both ] || /usr/libexec/PlistBuddy -c "Delete :WKAppBoundDomains" "$APP/Info.plist"
+          ID=app.hikigatari.player
+          pick() { xcrun simctl list devices available | grep -E "^ +$1" | tail -1 | grep -oE '[0-9A-F-]{36}'; }
+          PHONE=$(pick "iPhone")
+          xcrun simctl boot "$PHONE"; xcrun simctl bootstatus "$PHONE" -b > /dev/null
+          xcrun simctl install "$PHONE" "$APP"
+          D=$(xcrun simctl get_app_container "$PHONE" $ID data)
+          for A in 0 1; do
+            rm -f "$D/Documents/selftest.json"
+            SIMCTL_CHILD_HK_HOW=${{ matrix.how }} SIMCTL_CHILD_HK_AGAIN=$A xcrun simctl launch "$PHONE" $ID -selftest
+            for i in $(seq 1 75); do [ -f "$D/Documents/selftest.json" ] && break; sleep 1; done
+            cp "$D/Documents/selftest.json" "out/selftest-$A.json"
+            sleep 4; xcrun simctl terminate "$PHONE" $ID || true
+          done
+          grep -q '"passed" : true' out/selftest-0.json && grep -q '"passed" : true' out/selftest-1.json
+      - name: 画面の写真(本番と同じ形だけ)
+        if: ${{ !cancelled() && matrix.how == 'both' }}
+        run: |
+          APP=build/Build/Products/Release-iphonesimulator/Hikigatari.app
+          ID=app.hikigatari.player
+          PAD=$(xcrun simctl list devices available | grep -E "^ +iPad" | tail -1 | grep -oE '[0-9A-F-]{36}')
+          shot() { # 端末 名前
+            xcrun simctl launch "$1" $ID; sleep 12; xcrun simctl io "$1" screenshot "out/$2.png"; xcrun simctl terminate "$1" $ID
+            xcrun simctl launch "$1" $ID -login; sleep 12; xcrun simctl io "$1" screenshot "out/$2-login.png"; xcrun simctl terminate "$1" $ID
+          }
+          shot booted phone
+          xcrun simctl shutdown all
+          xcrun simctl boot "$PAD"; xcrun simctl bootstatus "$PAD" -b > /dev/null
+          xcrun simctl install "$PAD" "$APP"; shot "$PAD" pad
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: ${{ matrix.how }}-${{ matrix.on }}
+          path: ios/out
+
   app:
+    name: 本番のアプリを作る
     runs-on: macos-26
-    timeout-minutes: 40
+    timeout-minutes: 20
     env:
       GH_TOKEN: ${{ github.token }}
     defaults:
@@ -25,67 +88,33 @@ jobs:
         working-directory: ios
     steps:
       - uses: actions/checkout@v4
-
-      - name: 用意
+      - name: 作る
         run: |
           brew install --quiet xcodegen
-          sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | grep -vi beta | sort -V | tail -1)"
-          xcodebuild -version
           sed -i '' "s/CURRENT_PROJECT_VERSION: \"1\"/CURRENT_PROJECT_VERSION: \"${{ github.run_number }}\"/" project.yml
           xcodegen generate
-          mkdir -p out
-
-      - name: 本番のアプリを作る
-        run: |
-          set -o pipefail
           xcodebuild -project Hikigatari.xcodeproj -scheme Hikigatari -sdk iphoneos -configuration Release \
-            -derivedDataPath build/device build > out/build-device.log 2>&1 || { grep -E "error|warning:" out/build-device.log | sort -u | head -60; tail -30 out/build-device.log; }
-          APP=build/device/Build/Products/Release-iphoneos/Hikigatari.app
-          test -d "$APP" && mkdir Payload && cp -R "$APP" Payload/ && zip -qry hikigatari.ipa Payload && ls -la hikigatari.ipa
-          plutil -p "$APP/Info.plist" > out/info.txt
-
-      - name: シミュレーターで確かめる
-        if: ${{ !cancelled() }}
-        run: |
-          xcodebuild -project Hikigatari.xcodeproj -scheme Hikigatari -sdk iphonesimulator -configuration Release \
-            -derivedDataPath build/sim SWIFT_ACTIVE_COMPILATION_CONDITIONS=SELFTEST build > out/build-sim.log 2>&1 || true
-          APP=build/sim/Build/Products/Release-iphonesimulator/Hikigatari.app
-          test -d "$APP" || exit 1
-          ID=app.hikigatari.player
-          pick() { xcrun simctl list devices available | grep -E "^ +$1" | tail -1 | grep -oE '[0-9A-F-]{36}'; }
-          PHONE=$(pick "iPhone"); PAD=$(pick "iPad")
-          xcrun simctl list devices available > out/devices.txt
-          xcrun simctl boot "$PHONE"; xcrun simctl bootstatus "$PHONE" -b > /dev/null
-          # none・itpoff は「正式な書き方(WKAppBoundDomains)」を抜いたもの。比べるために動かす
-          cp -R "$APP" build/plain.app
-          /usr/libexec/PlistBuddy -c "Delete :WKAppBoundDomains" build/plain.app/Info.plist
-          for HOW in bound none itpoff; do
-            A="$APP"; [ "$HOW" = bound ] || A=build/plain.app
-            xcrun simctl uninstall "$PHONE" $ID || true
-            xcrun simctl install "$PHONE" "$A"
-            SIMCTL_CHILD_HK_HOW=$HOW xcrun simctl launch "$PHONE" $ID -selftest
-            D=$(xcrun simctl get_app_container "$PHONE" $ID data)
-            for i in $(seq 1 75); do [ -f "$D/Documents/selftest.json" ] && break; sleep 1; done
-            cp "$D/Documents/selftest.json" "out/selftest-$HOW.json" || true
-            xcrun simctl io "$PHONE" screenshot "out/selftest-$HOW.png"
-          done
-          xcrun simctl uninstall "$PHONE" $ID; xcrun simctl install "$PHONE" "$APP"
-          xcrun simctl launch "$PHONE" $ID; sleep 20; xcrun simctl io "$PHONE" screenshot out/phone.png
-          xcrun simctl terminate "$PHONE" $ID; xcrun simctl launch "$PHONE" $ID -login; sleep 20; xcrun simctl io "$PHONE" screenshot out/phone-login.png
-          xcrun simctl shutdown "$PHONE"
-          xcrun simctl boot "$PAD"; xcrun simctl bootstatus "$PAD" -b > /dev/null
-          xcrun simctl install "$PAD" "$APP"; xcrun simctl launch "$PAD" $ID; sleep 25; xcrun simctl io "$PAD" screenshot out/pad.png
-          xcrun simctl terminate "$PAD" $ID; xcrun simctl launch "$PAD" $ID -login; sleep 20; xcrun simctl io "$PAD" screenshot out/pad-login.png
-
-      - name: 結果を ios-test に置く
-        if: ${{ !cancelled() }}
-        run: |
-          grep -hE "error:|warning:" out/build-*.log | sort -u > out/warnings.txt || true
-          cd out && git init -q -b ios-test && git add -A
-          git -c user.name=github-actions -c user.email=github-actions@github.com commit -qm "シミュレーターの結果 ${{ github.run_number }}"
-          git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" ios-test
-
-      - name: アプリを置く
+            -derivedDataPath build build > build.log 2>&1 || { grep "error:" build.log | sort -u; exit 1; }
+          mkdir Payload && cp -R build/Build/Products/Release-iphoneos/Hikigatari.app Payload/
+          zip -qry hikigatari.ipa Payload && ls -la hikigatari.ipa
+      - name: 置く
         run: |
           gh release view ios > /dev/null 2>&1 || gh release create ios --prerelease --target "${{ github.sha }}" --title "iPhone・iPad アプリ" --notes "ひきがたりの専用アプリ(署名なし)。パソコンの Sideloadly で入れる。"
           gh release upload ios hikigatari.ipa --clobber
+
+  result:
+    name: 結果を ios-test に置く
+    needs: [test, app]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+      - run: |
+          cd out && echo "${{ needs.test.result }} ${{ needs.app.result }} 組み立て ${{ github.run_number }}" > result.txt
+          git init -q -b ios-test && git add -A
+          git -c user.name=github-actions -c user.email=github-actions@github.com commit -qm "シミュレーターの結果 ${{ github.run_number }}"
+          git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" ios-test
