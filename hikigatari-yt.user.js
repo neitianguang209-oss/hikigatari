@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ひきがたり × YouTube
 // @namespace    https://neitianguang209-oss.github.io/hikigatari/
-// @version      1.0.1
+// @version      1.1.0
 // @description  YouTube のページ(自分のログインなので Premium なら広告なし)の下に、ひきがたりの譜面を出す。歌詞やコードを押すと、上の動画がそこへ飛ぶ。
 // @author       ひきがたり
 // @match        https://m.youtube.com/*
@@ -20,13 +20,15 @@
 // この台本がするのは、上の動画の「再生・一時停止・位置・速さ」を、ひきがたりに頼まれたとおりに動かすことと、
 // 再生位置をひきがたりに知らせることだけ。広告には触らない(広告が流れているあいだは、位置も速さも変えない。
 // Premium なら、もともと広告は出ない)。
+// 1.1.0: 譜面を押すだけで上の動画が始まるように(iPhone・iPad)。Premium のときは、画面を消した拍子に止められても流し直す。
+//        スマホ版の YouTube が音を消して始めた動画は、譜面を押したときに音を出す。
 // 端末の鍵(合言葉で入ったときにもらう鍵)は、この台本の保存場所にも控える(下の枠の保存場所は消えることがあるため)。
 
 (function () {
   'use strict';
   if (window.top !== window) return;
 
-  const VERSION = '1.0.1';
+  const VERSION = '1.1.0';
   const APP = 'https://neitianguang209-oss.github.io/hikigatari/';
   const APP_ORIGIN = new URL(APP).origin;
   const SS_ROUTE = 'hk.route'; // このタブで、下の枠に出しているひきがたりの場所(#/song/…)
@@ -75,6 +77,38 @@
     return !!(p && p.classList.contains('ad-showing'));
   };
 
+  // このページに Premium が効いているか。ページに最初から書いてある情報(左上のロゴの種類・裏で流せる動画か)を読むだけ。
+  // ロゴは、スマホ版(m.)でもパソコン版(www.)でも、Premium の人には YOUTUBE_PREMIUM_LOGO、そうでなければ YOUTUBE_LOGO と書いてある。
+  // アカウントで決まることなので、1つのページで1回分かればよい。分からなければ null
+  let prem = null;
+  let premLooks = 0;
+  function premNow() {
+    if (prem !== null || premLooks >= 8 || document.readyState === 'loading') return prem;
+    premLooks++;
+    for (const s of document.scripts) {
+      const t = s.textContent;
+      if (!t) continue;
+      // YouTube のページによって、" がそのまま・\"・\x22 のどれかで書いてある
+      if (t.indexOf('YOUTUBE_') >= 0) {
+        const m = t.match(/iconType(?:"|\\"|\\x22)\s*:\s*(?:"|\\"|\\x22)YOUTUBE_(PREMIUM_)?LOGO(?:"|\\"|\\x22)/);
+        if (m && m[1]) return (prem = true);
+        if (m) prem = false;
+      }
+      if (/backgroundabilityRenderer(?:"|\\"|\\x22)\s*:\s*(?:\{|\\x7b)\s*(?:"|\\"|\\x22)backgroundable(?:"|\\"|\\x22)\s*:\s*true/i.test(t)) return (prem = true);
+    }
+    return prem;
+  }
+
+  // スマホ版の YouTube は、音を消した状態で動画を始めて「ミュートを解除」のボタンを出す。
+  // 譜面を押して流したときは、そのボタンを代わりに押す(ボタンが出ているときだけ。自分で音を消しているときは、そのまま)
+  function unmute() {
+    const v = videoEl();
+    const b = document.querySelector('.ytp-unmute');
+    if (!v || !v.muted || adNow() || !b || getComputedStyle(b).display === 'none') return;
+    b.click();
+    if (v.muted) v.muted = false;
+  }
+
   let wrap = null;
   let frame = null;
   let pill = null;
@@ -114,29 +148,72 @@
         ready: !!v && v.readyState >= 1,
         // 広告のあいだは譜面を進めないため(読むだけ。広告には触らない)
         ad,
+        prem: premNow(),
         title: document.title.replace(/\s*-\s*YouTube\s*$/, ''),
       });
     } catch (e) {}
   }
 
-  function onCmd(e) {
-    const m = e.data || {};
+  // 画面を消した・ほかのアプリに移った拍子に端末が止めた動画を、流し直す(Premium のときだけ。裏で流せるのは Premium の特典なので)。
+  // 閉じた直後に止まったものだけで、そのあとロック画面などで自分で止めたものは、そのまま止める
+  let hiddenAt = 0;
+  let wasPlaying = false;
+  let bgTimer = 0;
+  let pausedAt = 0; // 動画が止まった時刻
+  let askedAt = 0; // 譜面から「止めて」と頼まれた時刻(頼まれて止めたものは流し直さない)
+  document.addEventListener('visibilitychange', () => {
+    clearTimeout(bgTimer);
+    if (document.visibilityState !== 'hidden') {
+      hiddenAt = 0;
+      return;
+    }
+    const v = videoEl();
+    hiddenAt = Date.now();
+    wasPlaying = !!(v && !v.ended && (!v.paused || Date.now() - pausedAt < 600) && Date.now() - askedAt > 1000);
+    if (v && v.paused) keepPlaying(0);
+  });
+  document.addEventListener(
+    'pause',
+    (e) => {
+      if (e.target !== videoEl()) return;
+      pausedAt = Date.now();
+      keepPlaying(0);
+    },
+    true,
+  );
+  function keepPlaying(n) {
+    if (!frame || !port || !hiddenAt || !wasPlaying || Date.now() - hiddenAt > 4000 || premNow() !== true) return;
+    clearTimeout(bgTimer);
+    bgTimer = setTimeout(() => {
+      const v = videoEl();
+      if (!v || !v.paused || !hiddenAt) return;
+      const r = v.play();
+      if (r && r.catch) r.catch(() => {});
+      if (n < 3) keepPlaying(n + 1);
+    }, [0, 250, 800, 2000][n]);
+  }
+
+  function onCmd(m) {
     const v = videoEl();
     // 再生・位置・速さは、ひきがたりの曲の動画が上に出ているときだけ(YouTube が次の動画へ進んだあとなどは動かさない)
     if ((m.t === 'play' || m.t === 'pause' || m.t === 'seek' || m.t === 'rate') && m.vid && m.vid !== vidNow()) return;
     switch (m.t) {
       case 'play':
         if (v) {
+          if (m.tap !== false) unmute();
           const r = v.play();
           if (r && r.catch) r.catch(() => {});
         }
         break;
       case 'pause':
+        askedAt = Date.now();
+        wasPlaying = false;
         if (v) v.pause();
         break;
       case 'seek':
         // 広告のあいだは位置を変えない(広告を飛ばすことになるため)。ひきがたりが頼んだ場所を覚えていて、本編に戻ってから頼み直す
         if (v && isFinite(m.s) && !adNow()) v.currentTime = Math.max(0, Number(m.s));
+        if (m.tap === true) unmute();
         break;
       case 'rate':
         if (Number(m.x) > 0) {
@@ -170,7 +247,7 @@
       if (port) port.close();
     } catch (e) {}
     port = ch.port1;
-    port.onmessage = onCmd;
+    port.onmessage = (e) => onCmd(e.data || {});
     dropRate(); // ひきがたりを開き直した → 速さは 1 から(ひきがたりの速さのボタンも 1 から始まる)
     let key = '';
     try {
@@ -185,6 +262,8 @@
   window.addEventListener('message', (e) => {
     if (!frame || e.source !== frame.contentWindow || e.origin !== APP_ORIGIN) return;
     if (e.data && e.data.hk === 'ready') hello();
+    // 動画を動かす頼みごと。window のやりとりで受け取ると、譜面を「押した」ことが iPhone・iPad にも伝わり、音を出せる
+    else if (e.data && e.data.hk === 'cmd' && e.data.m && port) onCmd(e.data.m);
   });
 
   // ---------------------------------------------------------------- 下の枠

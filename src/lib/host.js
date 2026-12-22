@@ -25,7 +25,7 @@ let port = null;
 const subs = new Set();
 let last = null; // 台本から最後に届いた知らせ
 
-export let hostHello = null; // { vid, v: 台本の版 }
+export let hostHello = null; // { vid, v: 台本の版, origin: 上のページの住所 }
 
 if (HOST) {
   document.documentElement.classList.add('is-host');
@@ -47,7 +47,7 @@ if (HOST) {
         last = ev.data;
         subs.forEach((f) => f(ev.data));
       };
-      hostHello = { vid: e.data.vid || null, v: e.data.v || '' };
+      hostHello = { vid: e.data.vid || null, v: e.data.v || '', origin: e.origin };
       try {
         const k = typeof e.data.key === 'string' ? e.data.key : '';
         if (k && !localStorage.getItem(KEY)) {
@@ -75,9 +75,23 @@ if (HOST) {
 
 export const hostOn = () => !!port;
 export const hostLast = () => last;
+// 動画を動かす頼みごと(play など)は、台本 1.1.0 からは window.postMessage で送る。
+// iPhone・iPad は「押した操作のあと」でないと音を出させてくれず、その「押した」が相手に伝わるのは
+// window.postMessage だけで、専用の通り道(MessageChannel)では伝わらない(WebKit のソース LocalDOMWindow.cpp で確認)。
+// 送り先は、あいさつをくれた YouTube のページだけ(ほかの住所のページには届かない)
+const CMDS = new Set(['play', 'pause', 'seek', 'rate', 'load']);
+const viaWindow = () => {
+  const [a, b] = String(hostHello?.v || '').split('.').map(Number);
+  return a > 1 || (a === 1 && b >= 1);
+};
 export function hostSend(msg) {
   try {
-    port?.postMessage(msg);
+    if (CMDS.has(msg.t) && port && viaWindow()) {
+      // tap: いま「押した操作」の直後か(台本は、これが本当のときだけ、消えている音を出す。くり返しで戻るときなどは音に触らない)
+      const ua = navigator.userActivation;
+      window.parent.postMessage({ hk: 'cmd', m: { ...msg, tap: ua ? ua.isActive : msg.t === 'play' } }, hostHello.origin);
+    }
+    else port?.postMessage(msg);
   } catch {}
 }
 export function onHost(f) {

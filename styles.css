@@ -6017,3 +6017,11 @@ body:has(.rec-dock) .toast-host {
 .lyric-pill button + button { border-left: 1px solid var(--border); }
 .lyric-pill button.is-on { background: var(--accent); color: var(--on-accent); }
 .lyric-pill button.is-busy { opacity: 0.7; }
+
+/* ---- YouTube Premium の準備の案内(v1.45) */
+.prem-guide { padding-left: 1.5em; }
+.prem-guide > li { margin: 0 0 12px; padding-left: 2px; line-height: 1.65; }
+.prem-guide > li::marker { font-weight: 800; color: var(--accent-strong); }
+.prem-guide small { display: block; margin-top: 2px; font-size: 0.78rem; line-height: 1.6; color: var(--muted); }
+.prem-guide .row-gap, .prem-more .row-gap { margin: 6px 0 2px; }
+.prem-badge.is-still { cursor: default; display: inline-flex; align-items: center; }

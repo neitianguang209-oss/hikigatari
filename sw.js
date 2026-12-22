@@ -1,7 +1,7 @@
 // ひきがたり Service Worker(オフラインでもアプリを開けるように)
 // アプリを更新してデプロイするたびに、CACHE_NAME の番号を必ず上げる。
 // 上げないとブラウザが sw.js の変更を検知できず、古い画面を配信し続ける。
-const CACHE_NAME = 'hikigatari-v63';
+const CACHE_NAME = 'hikigatari-v64';
 const RUNTIME = 'hikigatari-runtime';
 
 const APP_SHELL = [
@@ -56,6 +56,7 @@ const APP_SHELL = [
   './src/ui/keyhear.js',
   './src/ui/ownaudio.js',
   './src/ui/music.js',
+  './src/ui/premium.js',
   './src/ui/strum.js',
   './src/ui/settings.js',
   './src/ui/song.js',

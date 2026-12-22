@@ -4,15 +4,15 @@ import htm from 'htm';
 import { Icon, GuitarIcon, PianoIcon } from './icons.js';
 import { Segmented, Switch, Sheet, Spinner, toast, copyText } from './common.js';
 import { SyncBadge } from './home.js';
-import { usePrefs, getPrefs } from '../lib/prefs.js';
+import { usePrefs } from '../lib/prefs.js';
 import { api, deviceKey } from '../lib/api.js';
 import { lib, syncNow, useSyncState, exportAll, useLibrary, pendingCount } from '../lib/store.js';
 import { go, back } from '../lib/router.js';
-import { formatAgo, downloadFile, cx, deviceLabel } from '../lib/util.js';
+import { formatAgo, downloadFile, cx } from '../lib/util.js';
 import { listStored, removeStored, mbText } from '../lib/mediastore.js';
 import { ownCloud } from './ownaudio.js';
 import { APP_VERSION } from '../config.js';
-import { PremiumHelp } from './music.js';
+import { PremiumHelp, openedIn, seenPremium } from './premium.js';
 import { HOST } from '../lib/host.js';
 const html = htm.bind(React.createElement);
 
@@ -86,15 +86,16 @@ function StoredMedia({ keepDays, setKeepDays }) {
 // 原曲の動画に、自分の YouTube Premium が効いているか(この端末で最後に流したときの結果)と、直し方
 function PremiumRow() {
   const [open, setOpen] = useState(false);
-  const seen = getPrefs().ytPremSeen;
-  const here = seen && seen.where === deviceLabel() ? seen : null;
-  const hint = !here
+  const here = seenPremium();
+  const hint = openedIn() === 'app' && !here?.ok
+    ? 'いまは「ホーム画面のアプリ」で開いているので届きません。1回の準備で広告なしにできます'
+    : !here
     ? 'この端末では、まだ分かりません（原曲の動画を流すと分かります）'
     : here.ok
       ? `効いています（広告なし）・${formatAgo(here.at)}に確認`
       : `届いていないようです（広告が出ることがあります）・${formatAgo(here.at)}に確認`;
   return html`<${Row} label="YouTube Premium（広告なし）" hint=${hint}>
-    <button className="btn btn-sm" onClick=${() => setOpen(true)}>${here && !here.ok ? '直し方' : 'くわしく'}</button>
+    <button className="btn btn-sm" onClick=${() => setOpen(true)}>${here?.ok ? 'くわしく' : '準備する'}</button>
     <${PremiumHelp} open=${open} onClose=${() => setOpen(false)} />
   </${Row}>`;
 }
@@ -165,7 +166,7 @@ export function Settings() {
       </${Row}>
       <${Switch} label="スタート前に1小節カウント" hint="メトロノームを鳴らしているときだけ、4・3・2・1 と数えてから始まります。鳴らしていないときは、押したらすぐ流れます" checked=${p.countIn} onChange=${(v) => set({ countIn: v })} />
       ${HOST ? null : html`<${PremiumRow} />`}
-      <${Switch} label="アプリを閉じても曲を流す" hint="原曲の動画を流している途中でホームに戻ったり画面を消したりしても、止めずに流しつづけます（YouTube Premium のアカウントで。端末によっては止まることがあります。自分の音源はいつも流れます）" checked=${p.bgPlay !== false} onChange=${(v) => set({ bgPlay: v })} />
+      <${Switch} label="アプリを閉じても曲を流す" hint="原曲の動画を流している途中でホームに戻ったり画面を消したりしても、流しつづけます（曲の画面の下に「Premium」と出ているときだけ。止まったら、ロック画面の ▶ で続きから。自分の音源はいつも流れます）" checked=${p.bgPlay !== false} onChange=${(v) => set({ bgPlay: v })} />
       <${Switch} label="ボイスメモなど、ほかの録音・音を止めない" hint="オンにすると、原曲やクリック音を「ほかの音と混ぜる」形で鳴らし、録音中のボイスメモを止めません（そのかわり、マナーモードのときは原曲が鳴りません。スマホ・iPad の実機でお試しください）。オフのときも、譜面を見るだけなら音は使いません" checked=${!!p.mixAudio} onChange=${(v) => set({ mixAudio: v })} />
       <${Switch} label="クリック音（メトロノーム）" hint="曲ごとにも切り替えられます" checked=${p.click} onChange=${(v) => set({ click: v })} />
       <${Switch} label="小節線を表示" checked=${p.showBars} onChange=${(v) => set({ showBars: v })} />

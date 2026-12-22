@@ -78,7 +78,7 @@
   let player = null;
   let decided = false;
   let timer = 0;
-  let linked = false; // 「YouTube とつなぐ」をしたあとか
+  let linked = false; // 「YouTube を開く」で行って戻ったあとか
   let lastBg = null;
   let lastKeys = [];
   const appUrl = new URL('./', location.href).href;
@@ -97,30 +97,34 @@
     } catch {}
   }
 
-  // 「YouTube とつなぐ」: このタブから YouTube を開いて1回タップしてもらうと、Safari はこのタブの中の youtube.com にログインを渡す
-  // (ポップアップでのログイン用に残っている仕組み)。戻ってきたら、動画を作り直してもう一度調べる
-  // iPad の Safari(パソコン用の表示)は、m.youtube.com が www.youtube.com へ移り、開いた元とのつながりを切られるので、切られない /embed/ のページを開く
+  // このタブから YouTube を開いてログインを確かめてもらい、戻ってきたら動画を作り直してもう一度調べる(ひきがたり本体の src/ui/premium.js と同じ考え方)。
+  // そこで1回タップすると、設定を変えていなくても、このタブを閉じるまで Safari がログインを渡してくれることがある。
+  // iPad の Safari は、m.youtube.com だと開いた元とのつながりを切られるので、切られない利用規約のページを開く(上にアカウントの丸も出る)
   const deskIPad = /Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1;
-  const LINK_URL = deskIPad ? `https://www.youtube.com/embed/${encodeURIComponent(VID)}?noapp=1` : 'https://m.youtube.com/?noapp=1';
+  const LINK_URL = deskIPad ? 'https://www.youtube.com/t/terms?noapp=1' : 'https://m.youtube.com/?noapp=1';
   let linkOff = null;
   function link() {
     let w = null;
+    const at = Date.now();
     try { w = window.open(LINK_URL, 'hk-yt-link'); } catch {}
     if (!w) { alert('YouTube を開けませんでした。もう一度押してください'); return; }
     if (linkOff) linkOff();
-    // 一度このタブを離れて(隠れた・ほかの窓に移った)、また戻ってきたときだけ「戻った」とみなす
+    // 開いた直後は「離れた→戻った」が一瞬で起きることがあるので、2.5秒は「戻った」にしない
     let left = document.visibilityState === 'hidden';
     const away = () => { left = true; };
+    const closed = () => { try { return !!w.closed; } catch { return false; } };
     const back = () => {
       if (document.visibilityState !== 'visible') { left = true; return; }
-      if (!left) return;
+      if (Date.now() - at < 2500 || (!left && !closed())) return;
       off();
       try { w.close(); } catch {}
       linked = true;
-      log('つないで戻った');
+      log('YouTube を開いて戻った');
       rebuild();
     };
+    const poll = setInterval(() => { if (closed()) back(); else if (Date.now() - at > 15 * 60e3) off(); }, 500);
     const off = () => {
+      clearInterval(poll);
       document.removeEventListener('visibilitychange', back);
       window.removeEventListener('focus', back);
       window.removeEventListener('blur', away);
@@ -150,7 +154,7 @@
     r.innerHTML = ok === true
       ? '届いています（広告なし）<small>この開き方なら、ひきがたりの動画は自分の Premium で流れます。ひきがたりの下の欄に「Premium」と出ます。</small>'
       : ok === false
-        ? '届いていないようです<small>この開き方では、埋め込んだ YouTube が自分の Premium になっていないようです。下の「YouTube とつなぐ」を試してください。</small>'
+        ? '届いていないようです<small>この開き方では、埋め込んだ YouTube が自分の Premium になっていないようです。下の手順を試してください。</small>'
         : '判定できませんでした<small>YouTube から必要な情報が返ってきませんでした。下の「広告は出ましたか？」に答えてください。</small>';
     report({ decided: ok });
     if (ok !== null) {
@@ -163,23 +167,28 @@
     const next = document.getElementById('next');
     const ask = askAd();
     if (ok === true) { next.innerHTML = ask; return; }
-    const sure = ios
-      ? `<p><b>確実な方法</b>: YouTube のページそのものの下に、ひきがたりの譜面を出すこともできます（Safari の無料アプリ「Userscripts」を1回入れる）。やり方は、ひきがたりの 設定 → YouTube Premium の「直し方」（または「くわしく」）に書いてあります。</p>`
-      : '';
+    const chrome = /CriOS/.test(ua);
+    const name = chrome ? 'Chrome' : 'Safari';
+    const setting = chrome
+      ? '<li>設定アプリ → アプリ → <b>Chrome</b> →「<b>Web サイト越えトラッキングを許可</b>」を<b>オン</b></li>'
+      : '<li>設定アプリ → アプリ → <b>Safari</b> →「<b>サイト越えトラッキングを防ぐ</b>」を<b>オフ</b>（Safari で見るほかのサイトでも、広告会社などにサイトをまたいで追われやすくなります）</li>';
     if (ios && standalone) {
-      next.innerHTML = `${ask}<p><b>ホーム画面のアプリのままだと、届かないことが多いです。</b>Safari のタブで、このページを開いて「YouTube とつなぐ」を試してください。</p>
-        <div class="btns"><a class="btn primary" href="x-safari-${location.href.split('#')[0]}">このページを Safari で開く</a><button class="btn" type="button" id="link">このまま試す（YouTube とつなぐ）</button></div>
-        <p class="note">ひきがたりもホーム画面ではなく Safari のタブで使うと、同じ方法で広告なしにできます（iOS 26: Safari でひきがたりを開く → 共有 → ホーム画面に追加 →「Web アプリとして開く」をオフ → 追加、で Safari で開くアイコンになります）。合言葉は最初の1回だけ。</p>${sure}`;
+      next.innerHTML = `${ask}<p><b>ホーム画面のアプリには、自分の Premium が届きません。</b>Safari で開くと届けられます（準備は1回だけ）。</p>
+        <ol>${setting}<li>Safari を一度終わらせる（設定は Safari が起動したときに1回だけ読まれるため）</li><li>下のボタンで、このページを Safari で開いて ▶</li></ol>
+        <div class="btns"><a class="btn primary" href="x-safari-${location.href.split('#')[0]}">このページを Safari で開く</a></div>`;
+    } else if (ios) {
+      next.innerHTML = `${ask}<ol>${setting}
+          <li>${name} を一度終わらせて、このページを開き直す（設定は ${name} が起動したときに1回だけ読まれるため）</li>
+          <li>「<b>YouTube を開く</b>」を押し、右上の丸が Premium のアカウントか見る（違えばログイン）。何も無いところを1回タップして、このページに戻る</li>
+          <li>もう一度 ▶</li></ol>
+        <div class="btns"><button class="btn primary" type="button" id="link">YouTube を開く</button></div>
+        <p class="note">くわしい手順は、ひきがたりの 設定 →「YouTube Premium（広告なし）」にあります。</p>`;
     } else {
       next.innerHTML = `${ask}<ol>
-          ${deskIPad ? '<li>先に Safari で youtube.com を開き、Premium のアカウントでログインしておく（一度だけ）</li>' : ''}
-          <li>下の「<b>YouTube とつなぐ</b>」を押す（YouTube が新しいタブで開きます${deskIPad ? '' : '。右上が自分のアカウントか確かめる。違えばそこでログイン'}）</li>
-          ${deskIPad
-            ? '<li>開いた YouTube の動画の <b>▶ を1回押す</b>（流れ始めたら止めてよい）</li>'
-            : '<li>開いた YouTube のページの、<b>何も無いところを1回タップ</b>（動画は押さない）</li>'}
-          <li>${ios ? (deskIPad ? '左上の「<」か、タブの一覧から' : '画面の下の「<」か、タブの一覧から') : 'タブを切りかえて、'}このページに戻る → 自動で動画を作り直すので、もう一度 ▶</li>
-        </ol>
-        <div class="btns"><button class="btn primary" type="button" id="link">YouTube とつなぐ</button></div>${sure}`;
+          <li>「<b>YouTube を開く</b>」を押し、右上の丸が Premium のアカウントか見る（違えばログイン）</li>
+          <li>このページに戻って、もう一度 ▶</li>
+          <li>それでも届かないときは、ブラウザで YouTube の Cookie を許可する（Chrome: 設定 → プライバシーとセキュリティ → サードパーティ Cookie → 許可するサイトに [*.]youtube.com を足す）</li></ol>
+        <div class="btns"><button class="btn primary" type="button" id="link">YouTube を開く</button></div>`;
     }
     const l = document.getElementById('link');
     if (l) l.onclick = link;
@@ -235,7 +244,7 @@
     box.innerHTML = '<div id="yt"></div>';
     const r = document.getElementById('result');
     r.className = 'result';
-    r.innerHTML = 'つなぎました。もう一度 ▶ を押してください';
+    r.innerHTML = '戻りました。もう一度 ▶ を押してください';
     document.getElementById('next').innerHTML = '';
     make();
   }

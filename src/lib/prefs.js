@@ -35,10 +35,8 @@ export const DEFAULT_PREFS = {
   lastRate: 0.75, // 倍速ボタン: タップで 1× と行き来する速さ(YouTube)
   lastRateOwn: 0.7, // 同じ(自分の音源)
   lastRateRec: 0.8, // 同じ(自分の録音)
-  ytPremHideAt: 0, // 「Premium が届いていません」の案内で「あとで」を押した時刻
+  ytGuideHideAt: 0, // Premium の準備の案内で「あとで」を押した時刻(2週間は出さない)
   mixAudio: false, // ほかのアプリの音・録音(ボイスメモなど)を止めない。原曲は「ほかの音と混ぜる」扱いで流す(マナーモードでは鳴らない)
-  ytAskedAt: 0, // 「広告なしで流しますか」を聞いた・つないだ時刻(12時間は聞き直さない)
-  ytLinkedAt: 0, // 最後に「YouTube とつなぐ」で戻ってきた時刻
   ytPremSeen: null, // 原曲の動画に自分の YouTube Premium が届いていたか(この端末で最後に分かったもの) { ok, where, at }
 };
 
@@ -58,6 +56,8 @@ function load() {
     if (!saved.v || saved.v < 4) delete saved.showCurrent;
     // v5: メトロノームは標準で鳴らさない(ユーザーの希望。前にオンにしていた端末も、いったんオフに戻す)
     if (!saved.v || saved.v < 5) delete saved.click;
+    // v1.45: 「広告なしで流しますか」と毎回聞くのはやめた(使わなくなった控えを捨てる)
+    for (const k of ['ytLinkAsk', 'ytAskedAt', 'ytLinkedAt', 'ytPremHideAt']) delete saved[k];
     return { ...DEFAULT_PREFS, ...saved, v: PREFS_VERSION };
   } catch {
     return { ...DEFAULT_PREFS, v: PREFS_VERSION };
