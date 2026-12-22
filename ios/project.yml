@@ -1,0 +1,49 @@
+# XcodeGen の設定。Mac を持っていないので、プロジェクトはクラウド(GitHub Actions)の Mac の上で毎回作る
+name: Hikigatari
+options:
+  deploymentTarget:
+    iOS: "16.4"
+targets:
+  Hikigatari:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: ひきがたり
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleDevelopmentRegion: ja
+        LSRequiresIPhoneOS: true
+        UILaunchScreen:
+          UIColorName: LaunchBG
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+          UISceneConfigurations:
+            UIWindowSceneSessionRoleApplication:
+              - UISceneConfigurationName: Default
+                UISceneDelegateClassName: $(PRODUCT_MODULE_NAME).SceneDelegate
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UIBackgroundModes: [audio]
+        # この2つのサイトのあいだでは、ログインの受け渡しを止めない(Apple が用意している正式な書き方)。
+        # ひきがたりの中にはめ込んだ YouTube に、自分の YouTube Premium が届くようにするため
+        WKAppBoundDomains: [neitianguang209-oss.github.io, youtube.com]
+        NSMicrophoneUsageDescription: チューナー・耳コピ・曲の頭合わせで、まわりの音を聞くために使います
+        NSCameraUsageDescription: 自分の歌の動画を、その場で撮って選ぶときに使います
+        NSPhotoLibraryAddUsageDescription: 作った動画や音を、写真に保存するときに使います
+        NSCrossWebsiteTrackingUsageDescription: ひきがたりの中の YouTube に、自分の YouTube Premium のログインを届けるために使います
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.hikigatari.player
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_VERSION: "5.0"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        # 署名はしない。パソコンの Sideloadly が、本人の Apple ID で署名して入れる
+        CODE_SIGN_IDENTITY: ""
+        CODE_SIGNING_REQUIRED: "NO"
+        CODE_SIGNING_ALLOWED: "NO"

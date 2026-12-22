@@ -50,3 +50,8 @@ icon(180, normal, 'icon-180.png')
 icon(32, max(cw, ch) / 0.96, 'favicon-32.png')
 icon(512, far / 0.40, 'icon-maskable-512.png')
 print('ok', box, far)
+
+# iPhone・iPad の専用アプリ用(角は端末が丸める。すき間なしの正方形)
+IOS = os.path.join(HERE, '..', 'ios', 'App', 'Assets.xcassets', 'AppIcon.appiconset')
+if os.path.isdir(IOS):
+    icon(1024, normal, os.path.join(IOS, 'icon.png'))

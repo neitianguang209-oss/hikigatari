@@ -1,0 +1,4 @@
+# クラウドの Mac で毎回作るもの
+App/Info.plist
+*.xcodeproj/
+build/
