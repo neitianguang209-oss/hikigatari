@@ -67,14 +67,20 @@ jobs:
           APP=build/Build/Products/Release-iphonesimulator/Hikigatari.app
           ID=app.hikigatari.player
           PAD=$(xcrun simctl list devices available | grep -E "^ +iPad" | tail -1 | grep -oE '[0-9A-F-]{36}')
+          snap() { # 端末 名前(撮れないときは、シミュレーターの窓を開いてもう一度)
+            xcrun simctl io "$1" screenshot "out/$2.png" 2>> out/shot.txt && return 0
+            open -a Simulator; sleep 12
+            xcrun simctl io "$1" screenshot "out/$2.png" 2>> out/shot.txt || echo "撮れない $2" >> out/shot.txt
+          }
           shot() { # 端末 名前
-            xcrun simctl launch "$1" $ID; sleep 12; xcrun simctl io "$1" screenshot "out/$2.png"; xcrun simctl terminate "$1" $ID
-            xcrun simctl launch "$1" $ID -login; sleep 12; xcrun simctl io "$1" screenshot "out/$2-login.png"; xcrun simctl terminate "$1" $ID
+            xcrun simctl launch "$1" $ID; sleep 12; snap "$1" "$2"; xcrun simctl terminate "$1" $ID || true
+            xcrun simctl launch "$1" $ID -login; sleep 12; snap "$1" "$2-login"; xcrun simctl terminate "$1" $ID || true
           }
           shot booted phone
           xcrun simctl shutdown all
           xcrun simctl boot "$PAD"; xcrun simctl bootstatus "$PAD" -b > /dev/null
           xcrun simctl install "$PAD" "$APP"; shot "$PAD" pad
+          [ -f out/phone.png ] && [ -f out/pad.png ]
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
