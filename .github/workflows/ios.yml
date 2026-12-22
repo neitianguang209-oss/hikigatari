@@ -23,6 +23,7 @@ jobs:
       fail-fast: false
       matrix:
         # iOS 27 と iOS 26(混んでいて始まらないことがあるので、Mac の種類を分ける)
+        # 結果が abandoned のときは、混んでいて始まらなかっただけ(もう一度送れば動く)
         on: [xcode-27, macos-26-intel]
     defaults:
       run:
