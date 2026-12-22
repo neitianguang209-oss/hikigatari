@@ -6025,3 +6025,17 @@ body:has(.rec-dock) .toast-host {
 .prem-guide small { display: block; margin-top: 2px; font-size: 0.78rem; line-height: 1.6; color: var(--muted); }
 .prem-guide .row-gap, .prem-more .row-gap { margin: 6px 0 2px; }
 .prem-badge.is-still { cursor: default; display: inline-flex; align-items: center; }
+
+/* ---- iPhone のブラウザの下のバーを縮める(v1.46。src/ui/slimbar.js) */
+.slim-probe { position: fixed; top: 0; left: 0; width: 0; visibility: hidden; pointer-events: none; }
+.slim-probe i { position: absolute; top: 0; left: 0; width: 0; }
+.slim-probe .is-s { height: 100svh; }
+.slim-probe .is-l { height: 100lvh; }
+.slim-probe .is-b { height: env(safe-area-inset-bottom); }
+@media screen {
+  /* ページそのものを長くしておき、曲の画面はその上に止めておく */
+  .slimbar body { height: calc(100lvh + 30000px); }
+  .slimbar .song { position: fixed; top: 0; left: 0; right: 0; }
+  /* バーが出ているあいだ: 譜面の枠は動かさず、指の動きをページに渡す */
+  .slim-armed .sheet-scroll { overflow-y: hidden; overscroll-behavior-y: auto; }
+}

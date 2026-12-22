@@ -36,6 +36,7 @@ export const DEFAULT_PREFS = {
   lastRateOwn: 0.7, // 同じ(自分の音源)
   lastRateRec: 0.8, // 同じ(自分の録音)
   ytGuideHideAt: 0, // Premium の準備の案内で「あとで」を押した時刻(2週間は出さない)
+  slimHint: 0, // 「譜面を上へなぞると、下のバーが縮みます」を出した回数(2回まで)
   mixAudio: false, // ほかのアプリの音・録音(ボイスメモなど)を止めない。原曲は「ほかの音と混ぜる」扱いで流す(マナーモードでは鳴らない)
   ytPremSeen: null, // 原曲の動画に自分の YouTube Premium が届いていたか(この端末で最後に分かったもの) { ok, where, at }
 };

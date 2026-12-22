@@ -27,6 +27,7 @@ import { pianoVoicing, spelledNamer } from '../music/piano.js';
 import { detectModulation } from '../music/modulation.js';
 import { lib, useSong, useLibrary, media, local, useSyncState } from '../lib/store.js';
 import { HOST } from '../lib/host.js';
+import { useSlimBar } from './slimbar.js';
 import { neighbors } from '../lib/queue.js';
 import { api } from '../lib/api.js';
 import { usePrefs, getPrefs, setPrefs } from '../lib/prefs.js';
@@ -188,6 +189,7 @@ function TopBar({ song, onMore, onApple, onMusic = null, musicOn = false }) {
 function SongReady({ song, reload }) {
   const [prefs] = usePrefs();
   const scrollRef = useRef(null);
+  useSlimBar(scrollRef); // iPhone の Safari の下のバーを、譜面をなぞると縮むようにする
   const [panel, setPanel] = useState(null); // capo | key | tempo | text | more | chord
   const [strumOpen, setStrumOpen] = useState(false); // 弾き方(ストローク・アルペジオ)の見本を出している
   const [chordTap, setChordTap] = useState(null);

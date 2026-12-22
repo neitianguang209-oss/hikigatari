@@ -293,6 +293,8 @@ export function PremiumHelp({ open, onClose, premium = null, songId = null, vide
         </details>`
       : null}
 
+    ${IS_IOS && w !== 'other' ? html`<${BarGuide} chrome=${chrome} app=${w === 'app'} />` : null}
+
     <div className="panel-field">
       <div className="panel-field-label">画面を消しても・ほかのアプリにしても流しつづける</div>
       <p className="panel-note">裏で流せるのも Premium の特典なので、下の欄に「<b>Premium</b>」と出ている開き方でだけ、止まったら自動で流し直します（設定「アプリを閉じても曲を流す」）。${IS_IOS ? html`iPhone・iPad は、画面を消すと動画をいったん必ず止める決まりなので、流し直しが間に合わないことがあります。そのときは<b>ロック画面かコントロールセンターの ▶</b> を1回押すと続きから流れます。` : ''}自分の音源（「曲」→ 音源ファイルを選ぶ）なら、どの開き方でも広告なしで、裏でも流れます。</p>
@@ -301,6 +303,21 @@ export function PremiumHelp({ open, onClose, premium = null, songId = null, vide
     ${IS_IOS && w !== 'other' ? html`<${PageGuide} songId=${songId} video=${video} onClose=${onClose} onLeave=${onLeave} />` : null}
     <p className="panel-note">広告そのものをアプリで消したり飛ばしたりすることは、YouTube の決まりでできません。いまの開き方: ${deviceLabel()}</p>
   </${Sheet}>`;
+}
+
+// Safari・Chrome で開くと出る下のバー(アドレス欄など)を小さくする方法。譜面をなぞると縮むのは slimbar.js
+function BarGuide({ chrome, app }) {
+  return html`<details className="prem-more">
+    <summary>下のバー（アドレス欄）が邪魔なとき</summary>
+    <ul className="prem-steps">
+      <li>曲の画面で<b>譜面を上へなぞる</b>と、バーが縮みます。譜面を戻しても縮んだままで、縮んだバーを押すと元に戻ります</li>
+      ${chrome
+        ? null
+        : html`<li>もっと広くするには（1回だけ）: 設定アプリ → アプリ → Safari →「タブ」を「<b>上</b>」に。アドレス欄が画面の上へ移り、なぞると下のボタンの列がしまわれます</li>
+            <li>なぞらずに縮めるには: アドレス欄の左のボタン →「<b>ツールバーを非表示</b>」（見えないときは「…」の中）</li>`}
+      <li>いまの iPhone では、ウェブページの側からバーを完全に消す方法がありません${app ? '。いま開いている「ホーム画面のアプリ」にはバーが出ませんが、自分の Premium が届きません' : ''}</li>
+    </ul>
+  </details>`;
 }
 
 // 設定を変えずに使える、もう1つの方法(YouTube のページそのものの下に譜面を出す)
