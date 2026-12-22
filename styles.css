@@ -3395,6 +3395,10 @@ html,
     width: 150px;
   }
 }
+/* 「和訳」「読み」のボタンにお知らせが重ならないように、その上に出す */
+body:has(.lyric-pill) .toast-host {
+  bottom: calc(142px + env(safe-area-inset-bottom));
+}
 /* 録音の操作部分が出ているときは、お知らせをその上に出す */
 body:has(.rec-dock) .toast-host {
   bottom: calc(176px + env(safe-area-inset-bottom));
@@ -6017,6 +6021,12 @@ body:has(.rec-dock) .toast-host {
 .lyric-pill button + button { border-left: 1px solid var(--border); }
 .lyric-pill button.is-on { background: var(--accent); color: var(--on-accent); }
 .lyric-pill button.is-busy { opacity: 0.7; }
+/* 訳・読みを作っている最中の行: 入る場所を薄い線で見せておく */
+.ln-pron .pr-wait { position: relative; }
+.ln-pron .pr-wait::before { content: ''; display: inline-block; vertical-align: middle; width: min(14em, 70%); height: 0.5em; border-radius: 999px; background: currentColor; opacity: 0.14; animation: pr-wait 1.3s ease-in-out infinite; }
+.ln-pron .pr-kana.pr-wait::before { width: min(11em, 55%); }
+@keyframes pr-wait { 50% { opacity: 0.3; } }
+@media (prefers-reduced-motion: reduce) { .ln-pron .pr-wait::before { animation: none; } }
 
 /* ---- YouTube Premium の準備の案内(v1.45) */
 .prem-guide { padding-left: 1.5em; }

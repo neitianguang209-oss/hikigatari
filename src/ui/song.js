@@ -213,7 +213,9 @@ function SongReady({ song, reload }) {
   const prOpts = pronOpts(st);
   const pron = usePron(song, parsed.lines, western && !!prOpts.on);
   // 和訳(洋楽だけ。上の段の「和訳」で入り切り。行の下の訳を押すと、言葉の意味)
-  const yakuOn = western && !!st.yaku;
+  // 「和訳」=訳だけ、「読み」=カタカナだけ。前は「読み」にも訳が付いてきて、押したボタンと出るものがずれていた。
+  // その頃に「読み」で訳も見ていた曲(yaku がまだ無い)は、「和訳」も入っていることにする(急に消えないように)
+  const yakuOn = western && !!(st.yaku ?? (prOpts.on && prOpts.ja));
   const yaku = useYaku(song, parsed.lines, yakuOn);
   const [noteLine, setNoteLine] = useState(null);
   const pronLayer = useMemo(() => {
@@ -225,27 +227,35 @@ function SongReady({ song, reload }) {
       const t = l.segs.map((x) => x.t).join('').trim();
       if (!t) return null;
       const k = lineKey(t);
-      return { ai: prOpts.on ? pron.map?.get(k) || null : null, memo: memo[k] || null, yk: yakuOn ? yaku.map?.get(k) || null : null };
+      const wait = pron.state === 'busy' && prOpts.kana && /[A-Za-z]{2}/.test(t) ? { wait: true } : null;
+      return { ai: prOpts.on ? pron.map?.get(k) || wait : null, memo: memo[k] || null, yk: yakuOn ? yaku.map?.get(k) || null : null };
     };
-    return { get, opts: prOpts.on ? prOpts : { only: 'yaku' }, onOpen: (i) => setNoteLine(i) };
-  }, [prOpts.on, prOpts.kana, prOpts.ja, prOpts.tip, st.memo, pron.map, yakuOn, yaku.map, parsed]);
+    return { get, opts: prOpts.on ? { ...prOpts, ja: yakuOn } : { only: 'yaku' }, onOpen: (i) => setNoteLine(i) };
+  }, [prOpts.on, prOpts.kana, prOpts.tip, st.memo, pron.map, pron.state, yakuOn, yaku.map, parsed]);
   // 和訳・読み方のオン/オフ(上の段の「和訳」「読み」と、流している間も出る再生バーの上のボタンで共通)
+  const setPron = (p) => setSt({ pron: { ...prOpts, ...p }, ...(western ? { yaku: yakuOn } : {}) }); // 読みを変えても、和訳の入り切りはそのまま
   const togglePron = () => {
     if (prOpts.on) {
-      setSt({ pron: { ...prOpts, on: false } });
+      setPron({ on: false });
       return;
     }
-    setSt({ pron: { ...prOpts, on: true } });
+    setPron({ on: true });
     if (!prefs.pronSeen) {
       setPrefs({ pronSeen: true });
       toast('英語の行の下に、聞こえ方のカタカナを小さく出します。押すと自分のメモも書けます', { ms: 5000 });
     }
   };
   const toggleYaku = () => {
+    if (yakuOn && yaku.state === 'err') {
+      yaku.retry();
+      return;
+    }
     setSt({ yaku: !yakuOn });
     if (!yakuOn) toast(prefs.yakuSeen ? '和訳を出します' : '英語の行の下に和訳を出します。訳を押すと、言葉の意味や背景が見られます', { ms: prefs.yakuSeen ? 1400 : 4500, tag: 'yaku' });
     if (!yakuOn && !prefs.yakuSeen) setPrefs({ yakuSeen: true });
   };
+  const yakuLabel = yakuOn && yaku.state === 'busy' ? '作成中' : yakuOn && yaku.state === 'err' ? 'もう一度' : '和訳';
+  const pronBusy = western && !!prOpts.on && pron.state === 'busy';
   const saveMemo = (i, v) => {
     const l = parsed.lines[i];
     const k = lineKey(l.segs.map((x) => x.t).join(''));
@@ -1318,7 +1328,7 @@ function SongReady({ song, reload }) {
       <button className=${cx('chip', strumOpen && 'is-on')} aria-pressed=${strumOpen} onClick=${() => setStrumOpen(!strumOpen)} aria-label="弾き方（ストローク・アルペジオ）の見本">弾き<span className="lbl-long">方</span></button>
       ${western
         ? html`<button
-            className=${cx('chip', prOpts.on && 'is-on')}
+            className=${cx('chip', prOpts.on && 'is-on', pronBusy && 'is-busy')}
             aria-pressed=${!!prOpts.on}
             onClick=${togglePron}
             aria-label=${prOpts.on ? '読み方（聞こえ方のカタカナ）をやめる' : '読み方（聞こえ方のカタカナ）を出す'}
@@ -1328,7 +1338,7 @@ function SongReady({ song, reload }) {
             aria-pressed=${yakuOn}
             onClick=${toggleYaku}
             aria-label="和訳（英語の行の下に日本語の意味）"
-          >${yakuOn && yaku.state === 'busy' ? '訳…' : '和訳'}</button>`
+          >${yakuLabel}</button>`
         : null}
     </div>
 
@@ -1467,7 +1477,7 @@ function SongReady({ song, reload }) {
     ${music.on ? html`<${MusicDock} ...${music.dock} onPanel=${() => setPanel('music')} onPickOwn=${pickOwn} onRetryOwn=${own.download} onKey=${() => setPanel('key')} />` : null}
 
     <${Transport}
-      lyric=${western ? { yaku: yakuOn, busy: yakuOn && yaku.state === 'busy', pron: !!prOpts.on, onYaku: toggleYaku, onPron: togglePron } : null}
+      lyric=${western ? { yaku: yakuOn, busy: yakuOn && yaku.state === 'busy', label: yakuLabel, pron: !!prOpts.on, pronBusy, onYaku: toggleYaku, onPron: togglePron } : null}
       rec=${recOn}
       onRec=${() => setPanel('rec')}
       music=${music.on}
@@ -1546,7 +1556,7 @@ function SongReady({ song, reload }) {
     />
     <${TextPanel} open=${panel === 'text'} onClose=${() => setPanel(null)} fontScale=${fontScale} setSt=${setSt} />
     <${LyricsFixPanel} open=${panel === 'lyricsfix'} onClose=${() => setPanel(null)} song=${song} lines=${parsed.lines} />
-    <${PronPanel} open=${panel === 'pron'} onClose=${() => setPanel(null)} st=${st} setSt=${setSt} pron=${pron} western=${western} song=${song} />
+    <${PronPanel} open=${panel === 'pron'} onClose=${() => setPanel(null)} st=${st} setPron=${setPron} yakuOn=${yakuOn} onYaku=${toggleYaku} pron=${pron} western=${western} song=${song} />
     <${LineNotePanel}
       open=${noteLine != null}
       onClose=${() => setNoteLine(null)}
@@ -1574,7 +1584,7 @@ function SongReady({ song, reload }) {
       musicOn=${music.on}
       onMusic=${() => { if (music.on) setPanel('music'); else { setPanel(null); music.toggle(true); } }}
       onLyricsFix=${() => setPanel('lyricsfix')}
-      onPron=${() => { if (!prOpts.on) setSt({ pron: { ...prOpts, on: true } }); setPanel('pron'); }}
+      onPron=${() => { if (!prOpts.on) setPron({ on: true }); setPanel('pron'); }}
       western=${western}
     />
     <${MusicPanel} open=${panel === 'music'} onClose=${() => setPanel(null)} ...${music.panel} onPickOwn=${pickOwn} onOff=${() => music.toggle(false)} onApple=${onApple} />
@@ -1937,8 +1947,8 @@ function Transport({ lyric = null, scroll, bpm, bpmKnown, click, onClick, onTemp
       : null}
     ${lyric
       ? html`<div className="lyric-pill" role="group" aria-label="和訳と読み方">
-          <button className=${cx(lyric.yaku && 'is-on', lyric.busy && 'is-busy')} aria-pressed=${lyric.yaku} onClick=${lyric.onYaku}>${lyric.busy ? '訳…' : '和訳'}</button>
-          <button className=${cx(lyric.pron && 'is-on')} aria-pressed=${lyric.pron} onClick=${lyric.onPron}>読み</button>
+          <button className=${cx(lyric.yaku && 'is-on', lyric.busy && 'is-busy')} aria-pressed=${lyric.yaku} onClick=${lyric.onYaku}>${lyric.label}</button>
+          <button className=${cx(lyric.pron && 'is-on', lyric.pronBusy && 'is-busy')} aria-pressed=${lyric.pron} onClick=${lyric.onPron}>${lyric.pronBusy ? '作成中' : '読み'}</button>
         </div>`
       : null}
     <button className="icon-btn" onClick=${scroll.toStart} aria-label="最初に戻る"><${Icon} name="skipBack" /></button>
@@ -2490,7 +2500,7 @@ function MorePanel({ open, onClose, song, reload, onText, onTuner, onApple, rec 
     </div>
     <div className="menu-group">
       <button className="menu-item" onClick=${onLyricsFix}><${Icon} name="wand" /><span className="menu-item-text">歌詞を正しくする<small>正しい歌詞（Spotify・Apple Music と同じ歌詞が多い LRCLIB・歌ネット）とくらべて、違う行だけ直します。コードの位置はそのまま</small></span></button>
-      <button className="menu-item" onClick=${onPron}><${Icon} name="edit" /><span className="menu-item-text">${western ? '読み方・歌い方メモ' : '歌い方メモ（書き込み）'}<small>${western ? '英語の行の下に、聞こえ方のカタカナ・和訳・コツ。自分の聞こえ方も書き込めます' : '行の下に、自分のメモ（息つぎ・裏声 など）を書き込めます'}</small></span></button>
+      <button className="menu-item" onClick=${onPron}><${Icon} name="edit" /><span className="menu-item-text">${western ? '読み方・歌い方メモ' : '歌い方メモ（書き込み）'}<small>${western ? '英語の行の下に、聞こえ方のカタカナとコツ。自分の聞こえ方も書き込めます' : '行の下に、自分のメモ（息つぎ・裏声 など）を書き込めます'}</small></span></button>
     </div>
     <div className="menu-group">
       <button className="menu-item" onClick=${() => { onClose(); onApple(); }}><${Icon} name="headphones" /><span className="menu-item-text">Apple Music で原曲を聴く<small>Music アプリで開きます（譜面とは連動しません）</small></span></button>

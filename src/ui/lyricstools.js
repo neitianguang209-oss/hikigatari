@@ -6,7 +6,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import htm from 'htm';
 import { Icon } from './icons.js';
 import { Sheet, Switch, toast } from './common.js';
-import { api } from '../lib/api.js';
+import { api, apiLines } from '../lib/api.js';
 import { YT_FN_URL, YAKU_FN_URL } from '../config.js';
 import { lib, local } from '../lib/store.js';
 import { cx, baseTitle } from '../lib/util.js';
@@ -247,9 +247,75 @@ export function usePron(song, lines, want) {
 
 // 洋楽の和訳(曲全体の流れをふまえた対訳＋行の中の言葉の意味)。Map<lineKey, { ja, words: [{w, m}], note }>
 // 読み方(usePron)とは別に作る(和訳だけ欲しいときに、カタカナを作るのを待たなくてよいように)
+// ・できた行から順に出す。「読み」を作ったときの短い訳が残っていれば、できあがるまでそれを仮に出す
+// ・1曲につき仕事は1つ(yakuJobs)。途中で和訳を消しても最後まで作って控えに残すので、もう一度押せばすぐ出る
+// ・失敗したら自動でもう1回。それでもだめなら err(「もう一度」)。電波や画面が戻ったら自動でやり直す
+const yakuJobs = new Map(); // 控えの名前 → { items, draft, state, err, subs }
+
+function yakuJob(ck, song, uniq) {
+  const old = yakuJobs.get(ck);
+  if (old && old.state !== 'err') return old;
+  const texts = uniq.map((u) => u.t);
+  const base = { title: baseTitle(song.title), artist: song.artist || '', lines: texts };
+  const job = { items: old?.items || uniq.map(() => null), draft: old?.draft || null, state: 'load', err: '', subs: old?.subs || new Set() };
+  const tell = () => job.subs.forEach((f) => f());
+  yakuJobs.set(ck, job);
+  const enough = () => job.items.filter(Boolean).length >= uniq.length * 0.9; // 1行だけ抜けた、くらいならよしとする(抜けた行には仮の訳が出る)
+  const put = (items) => items?.forEach((x, i) => { if (x?.ja) job.items[i] = x; });
+  (async () => {
+    const c = await local.get(ck);
+    if (c?.length === uniq.length) put(c);
+    if (!job.draft) {
+      const p = await local.get('pr1:' + hash(texts.join('\n')));
+      if (p?.length === uniq.length) job.draft = p.map((x) => x?.ja || '');
+    }
+    if (enough()) return;
+    job.state = 'busy';
+    tell();
+    if (!job.draft) {
+      api('yaku', { ...base, peek: true }, { url: YAKU_FN_URL, timeout: 12000 })
+        .then((r) => {
+          if (r.draft?.length === uniq.length) job.draft = r.draft;
+          if (r.items?.length === uniq.length) put(r.items);
+          tell();
+        })
+        .catch(() => {});
+    }
+    for (let n = 0; ; n++) {
+      try {
+        await apiLines('yaku', { ...base, stream: true }, {
+          url: YAKU_FN_URL,
+          onLine: (o) => {
+            if (o.items) put(o.items);
+            else if (o.ja && o.i >= 0 && o.i < uniq.length) job.items[o.i] = { ja: o.ja, words: o.words || [], note: o.note || '' };
+            tell();
+          },
+        });
+        if (!job.items.some(Boolean)) throw new Error('作れませんでした');
+        break;
+      } catch (e) {
+        if (enough()) break;
+        if (n >= 1 || e.code === 'unpaired' || !navigator.onLine) throw e;
+        await new Promise((r) => setTimeout(r, 1500));
+      }
+    }
+  })()
+    .then(() => {
+      if (enough()) local.set(ck, job.items);
+      job.state = 'ok';
+    })
+    .catch((e) => {
+      job.state = 'err';
+      job.err = e.message;
+    })
+    .finally(tell);
+  return job;
+}
+
 export function useYaku(song, lines, want) {
-  const [map, setMap] = useState(null);
-  const [state, setState] = useState('idle'); // idle | busy | ok | err
+  const [view, setView] = useState({ map: null, state: 'idle' }); // idle | busy | ok | err
+  const [n, setN] = useState(0);
+  const shown = useRef(false); // 曲を開いたあとに自分で「和訳」を押したか(開いたときから出しているなら、知らせは出さない)
   const uniq = useMemo(() => {
     const seen = new Set();
     const out = [];
@@ -264,36 +330,54 @@ export function useYaku(song, lines, want) {
     }
     return out;
   }, [lines]);
-  const run = async (force = false) => {
-    if (!uniq.length) return;
-    const ck = 'yk1:' + hash(song.title + '|' + uniq.map((u) => u.t).join('\n'));
-    if (!force) {
-      const c = await local.get(ck);
-      if (c?.length === uniq.length) {
-        setMap(new Map(uniq.map((u, i) => [u.k, c[i]])));
-        setState('ok');
-        return;
-      }
-    }
-    setState('busy');
-    try {
-      const r = await api('yaku', { title: baseTitle(song.title), artist: song.artist || '', lines: uniq.map((u) => u.t), force }, { url: YAKU_FN_URL, timeout: 150000 });
-      const items = r.items || [];
-      if (!items.some(Boolean)) throw new Error(r.error || '作れませんでした');
-      local.set(ck, items);
-      setMap(new Map(uniq.map((u, i) => [u.k, items[i]])));
-      setState('ok');
-    } catch (e) {
-      setState('err');
-      toast(`和訳を作れませんでした（${e.message}）`);
-    }
-  };
   useEffect(() => {
-    setMap(null);
-    setState('idle');
-    if (want && uniq.length) run();
-  }, [want, uniq]);
-  return { map, state, count: uniq.length, retry: () => run(true) };
+    let tell = shown.current;
+    shown.current = true;
+    if (!want || !uniq.length) {
+      setView({ map: null, state: 'idle' });
+      return undefined;
+    }
+    const ck = 'yk1:' + hash(song.title + '|' + uniq.map((u) => u.t).join('\n'));
+    const job = yakuJob(ck, song, uniq);
+    let timer = 0;
+    const show = () => {
+      timer = 0;
+      // まだ無い行: 仮の訳(draft)があればそれ。無ければ wait(「作っています」の印)
+      const wait = job.state === 'busy' ? { ja: '', wait: true } : null;
+      setView({ map: new Map(uniq.map((u, i) => [u.k, job.items[i] || (job.draft?.[i] ? { ja: job.draft[i] } : wait)])), state: job.state });
+    };
+    let told = false;
+    const on = () => {
+      if (tell && job.state === 'busy') {
+        tell = false;
+        toast('和訳を作っています。できた行から出ます', { ms: 4000, tag: 'yaku' });
+      }
+      if (job.state === 'err' && !told) {
+        told = true;
+        clearTimeout(timer);
+        show();
+        toast(`和訳を作れませんでした（${job.err}）`, { ms: 8000, tag: 'yaku', action: { label: 'もう一度', onClick: () => setN((x) => x + 1) } });
+      } else if (job.state === 'ok') {
+        clearTimeout(timer);
+        show();
+      } else if (!timer) timer = setTimeout(show, 200); // 行が続けて届くので、まとめて描く
+    };
+    job.subs.add(on);
+    show();
+    on();
+    const again = () => {
+      if (job.state === 'err' && navigator.onLine && document.visibilityState === 'visible') setN((x) => x + 1);
+    };
+    window.addEventListener('online', again);
+    document.addEventListener('visibilitychange', again);
+    return () => {
+      job.subs.delete(on);
+      clearTimeout(timer);
+      window.removeEventListener('online', again);
+      document.removeEventListener('visibilitychange', again);
+    };
+  }, [want, uniq, n]);
+  return { map: want ? view.map : null, state: want ? view.state : 'idle', count: uniq.length, retry: () => setN((x) => x + 1) };
 }
 
 // 行の下に出す「読み方・和訳・コツ・メモ」。押すとその行のメモを書く
@@ -302,18 +386,23 @@ export function PronRow({ i, ai, memo, yk, opts, onOpen }) {
   const only = opts.only === 'yaku';
   const kana = only ? '' : memo?.kana || (opts.kana && ai?.kana) || '';
   const ja = yk?.ja || (opts.ja ? ai?.ja : '') || '';
+  // 作っている最中の行は、訳(読み)が入る場所を薄い線で見せておく(押したのに何も起きていないように見えないように)
+  const jaWait = !ja && !!yk?.wait;
+  const kanaWait = !kana && !!ai?.wait;
   const tip = only ? '' : opts.tip ? ai?.tip : '';
   const note = memo?.note || '';
   const more = !!(yk?.words?.length || yk?.note);
-  if (!kana && !ja && !tip && !note) {
+  if (!kana && !ja && !tip && !note && !jaWait && !kanaWait) {
     if (only) return null;
     return html`<button className="ln-pron is-empty" data-ip=${i} onClick=${(e) => { e.stopPropagation(); onOpen(i); }} aria-label="この行にメモを書く">＋メモ</button>`;
   }
   return html`<button className=${cx('ln-pron', only && 'is-yaku')} data-ip=${i} onClick=${(e) => { e.stopPropagation(); onOpen(i); }} aria-label=${only ? 'この行の和訳（押すと言葉の意味）' : 'この行の読み方・メモ（押すと書き込み）'}>
     ${kana ? html`<span className=${cx('pr-kana', memo?.kana && 'is-mine')}>${kana}</span>` : null}
+    ${kanaWait ? html`<span className="pr-kana pr-wait" aria-label="読み方を作っています"></span>` : null}
     ${note ? html`<span className="pr-note">✎ ${note}</span>` : null}
     ${tip ? html`<span className="pr-tip">💡 ${tip}</span>` : null}
     ${ja ? html`<span className="pr-ja">${ja}${more ? html`<i className="pr-more" aria-hidden="true">ⓘ</i>` : null}</span>` : null}
+    ${jaWait ? html`<span className="pr-ja pr-wait" aria-label="和訳を作っています"></span>` : null}
   </button>`;
 }
 
@@ -390,16 +479,16 @@ export function LineNotePanel({ open, onClose, line, ai, memo, yk = null, onSave
 }
 
 // 歌い方メモの設定(上の段の「読み方」ボタンを押したとき)
-export function PronPanel({ open, onClose, st, setSt, pron, western, song }) {
+export function PronPanel({ open, onClose, st, setPron, yakuOn, onYaku, pron, western, song }) {
   const o = pronOpts(st);
-  const set = (p) => setSt({ pron: { ...o, ...p } });
+  const set = setPron;
   const memoN = Object.keys(st.memo || {}).length;
   return html`<${Sheet} open=${open} onClose=${onClose} title=${western ? '読み方・歌い方メモ' : '歌い方メモ'}>
-    <${Switch} checked=${!!o.on} onChange=${(v) => set({ on: v })} label="譜面に出す" hint=${western ? '英語の行の下に、実際に聞こえる音のカタカナ・和訳・コツを出します' : '行の下に、自分で書いたメモを出します'} />
+    <${Switch} checked=${!!o.on} onChange=${(v) => set({ on: v })} label="譜面に出す" hint=${western ? '英語の行の下に、実際に聞こえる音のカタカナとコツを出します' : '行の下に、自分で書いたメモを出します'} />
     ${western
       ? html`<${Switch} checked=${o.kana} onChange=${(v) => set({ kana: v })} label="聞こえ方のカタカナ" hint="音のつながり（get out → ゲラウ）や消える音も入れた、歌うときの読み方" />
-          <${Switch} checked=${o.ja} onChange=${(v) => set({ ja: v })} label="和訳" hint="意味が分かると、覚えやすく気持ちも入れやすくなります" />
           <${Switch} checked=${o.tip} onChange=${(v) => set({ tip: v })} label="発音のコツ" hint="つまずきやすい行だけに出ます" />
+          <${Switch} checked=${yakuOn} onChange=${onYaku} label="和訳" hint="上の段と再生バーの上の「和訳」と同じです。読み方を出していなくても、訳だけ出せます" />
           <p className="panel-note">${pron.state === 'busy' ? `AI が ${pron.count} 行ぶんの読み方を作っています…（30秒ほど）` : pron.state === 'err' ? '読み方を作れませんでした。' : pron.state === 'ok' ? `${pron.count}行ぶんの読み方があります。` : ''}</p>
           ${o.on ? html`<div className="panel-actions"><button className="btn btn-sm" onClick=${pron.retry} disabled=${pron.state === 'busy'}><${Icon} name="refresh" size=${16} /> AI の読み方を作り直す</button></div>` : null}`
       : null}

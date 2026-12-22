@@ -71,6 +71,67 @@ export async function api(action, payload = {}, { timeout = 30000, url = FN_URL,
   }
 }
 
+// 答えを1行ずつ受け取る(1行に1つの JSON)。届くたびに onLine(obj)。
+// サーバーは待つ間も数秒おきに空の行を送ってくるので、idle のあいだ何も届かなければ切れたとみなす
+export async function apiLines(action, payload, { url = FN_URL, idle = 20000, signal = null, onLine }) {
+  const headers = { 'content-type': 'application/json' };
+  const key = deviceKey.get();
+  if (key) headers['x-hk-key'] = key;
+  const ctrl = new AbortController();
+  let timer = 0;
+  const alive = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => ctrl.abort(), idle);
+  };
+  const outer = () => ctrl.abort();
+  signal?.addEventListener('abort', outer);
+  const fail = (msg, status, code) => Object.assign(new Error(msg), { status, code });
+  alive();
+  try {
+    const r = await fetch(url, { method: 'POST', headers, body: JSON.stringify({ action, ...payload }), signal: ctrl.signal });
+    if (!r.ok) {
+      const j = await r.json().catch(() => ({}));
+      if (j.code === 'unpaired') listeners.forEach((f) => f());
+      throw fail(j.error || `通信エラー (${r.status})`, r.status, j.code);
+    }
+    const take = (s) => {
+      if (!s.trim()) return;
+      let o;
+      try {
+        o = JSON.parse(s);
+      } catch {
+        return;
+      }
+      if (o.error) throw fail(o.error, 503, o.code);
+      onLine(o);
+    };
+    if (!r.body?.getReader) {
+      (await r.text()).split('\n').forEach(take);
+      return;
+    }
+    const rd = r.body.getReader();
+    const dec = new TextDecoder();
+    let buf = '';
+    while (true) {
+      const { value, done } = await rd.read();
+      if (done) break;
+      alive();
+      buf += dec.decode(value, { stream: true });
+      const parts = buf.split('\n');
+      buf = parts.pop();
+      parts.forEach(take);
+    }
+    take(buf + dec.decode());
+  } catch (e) {
+    if (e.status !== undefined) throw e;
+    if (e.name === 'AbortError') throw fail('時間がかかりすぎたので中断しました', 0);
+    throw fail(navigator.onLine ? 'サーバーにつながりませんでした' : 'オフラインです', 0);
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', outer);
+  }
+}
+
 // つながりにくいときも、あきらめずに何回か問い合わせる(検索など)。
 // ・時間切れ・つながらない(status 0)ときだけやり直す(サーバーが「無い」と答えたときはそのまま)
 // ・iPhone・iPad はアプリを裏にすると通信が止まったままになることがあるので、表に戻ったら待たずにやり直す
