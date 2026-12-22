@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ひきがたり × YouTube
 // @namespace    https://neitianguang209-oss.github.io/hikigatari/
-// @version      1.1.0
+// @version      1.1.1
 // @description  YouTube のページ(自分のログインなので Premium なら広告なし)の下に、ひきがたりの譜面を出す。歌詞やコードを押すと、上の動画がそこへ飛ぶ。
 // @author       ひきがたり
 // @match        https://m.youtube.com/*
@@ -28,7 +28,7 @@
   'use strict';
   if (window.top !== window) return;
 
-  const VERSION = '1.1.0';
+  const VERSION = '1.1.1';
   const APP = 'https://neitianguang209-oss.github.io/hikigatari/';
   const APP_ORIGIN = new URL(APP).origin;
   const SS_ROUTE = 'hk.route'; // このタブで、下の枠に出しているひきがたりの場所(#/song/…)
@@ -132,6 +132,7 @@
     if (!port) return;
     const v = videoEl();
     const ad = adNow();
+    if (v && !v.paused) playedAt = Date.now();
     if (wantRate && rateVid !== vidNow()) dropRate();
     // 速さのかけ直しは本編だけ。広告に、こちらで選んだ速さが残っていたら、ふつうの速さ(1)に戻す
     if (v && wantRate && !ad && Math.abs(v.playbackRate - wantRate) > 0.01) v.playbackRate = wantRate;
@@ -160,6 +161,7 @@
   let wasPlaying = false;
   let bgTimer = 0;
   let pausedAt = 0; // 動画が止まった時刻
+  let playedAt = 0; // 流れているのを最後に見た時刻(止まった知らせより先に「裏に回った」が届くことがあるため)
   let askedAt = 0; // 譜面から「止めて」と頼まれた時刻(頼まれて止めたものは流し直さない)
   document.addEventListener('visibilitychange', () => {
     clearTimeout(bgTimer);
@@ -169,7 +171,7 @@
     }
     const v = videoEl();
     hiddenAt = Date.now();
-    wasPlaying = !!(v && !v.ended && (!v.paused || Date.now() - pausedAt < 600) && Date.now() - askedAt > 1000);
+    wasPlaying = !!(v && !v.ended && (!v.paused || Date.now() - pausedAt < 600 || Date.now() - playedAt < 600) && Date.now() - askedAt > 1000);
     if (v && v.paused) keepPlaying(0);
   });
   document.addEventListener(
