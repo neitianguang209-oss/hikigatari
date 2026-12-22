@@ -10,6 +10,8 @@
 //    ログインしていれば届くはず。設定は1回だけ。ブラウザは起動したときに1回だけこの設定を読むので、変えたら一度終わらせて開き直す
 //  - 同じくタブで、設定を変えない場合: そのタブから YouTube を開いて1回タップすると、そのタブを閉じるまで届くことがある(「つなぐ」。
 //    ポップアップでのログイン用に Safari に残っている仕組み)
+//  - iPhone・iPad の専用アプリ(ios/。window.hkNative がある): 下のバーが無く、アプリの中で YouTube に1回ログインすれば届く。
+//    アプリの Info.plist で「この2つのサイトのあいだはログインの受け渡しを止めない」と決めてある(WKAppBoundDomains)
 //  - どの設定にもよらない方法: YouTube のページそのものの下に譜面を出す(Userscripts の台本 hikigatari-yt.user.js。host.js)
 // 広告を消す・飛ばす・隠すことは、YouTube の決まりでできない。YouTube アプリへ飛ばす方式も使わない(本人の希望)
 // youtube.com への普通のリンクは iPhone では YouTube アプリが横取りする。?noapp=1 を付けるとブラウザのまま開く
@@ -27,8 +29,14 @@ const DESK_IPAD = /Macintosh/.test(ua) && navigator.maxTouchPoints > 1; // iPad 
 export const IS_IOS = /iPhone|iPad|iPod/.test(ua) || DESK_IPAD;
 export const isStandalone = () => !!window.matchMedia?.('(display-mode: standalone)').matches || !!navigator.standalone;
 
-// いまの開き方: 'app' ホーム画面のアプリ | 'safari' | 'chrome' | 'other'(iPhone・iPad のほかのブラウザや、LINE の中など) | 'pc'
+// iPhone・iPad の専用アプリの中で動いているか(アプリが最初に印を付ける)
+export const NATIVE = !!window.hkNative;
+// 専用アプリへの頼みごと。'status' ログインしているか | 'login' ログインの画面を出す(閉じたら返る) → { login: true/false }
+const askApp = (t) => window.webkit.messageHandlers.hk.postMessage({ t });
+
+// いまの開き方: 'native' 専用アプリ | 'app' ホーム画面のアプリ | 'safari' | 'chrome' | 'other'(iPhone・iPad のほかのブラウザや、LINE の中など) | 'pc'
 export function openedIn() {
+  if (NATIVE) return 'native';
   if (!IS_IOS) return 'pc';
   if (isStandalone()) return 'app';
   if (/CriOS\//.test(ua)) return 'chrome';
@@ -52,6 +60,7 @@ export function reportPremium(result) {
       where: deviceLabel(),
       ua: ua.slice(0, 300),
       standalone: isStandalone(),
+      native: NATIVE ? window.hkNative.build || '?' : undefined,
       v: APP_VERSION,
       linkedAgo: linkedAt ? Math.round((Date.now() - linkedAt) / 1000) : null,
     };
@@ -89,6 +98,7 @@ export function premiumNotice(premium) {
   const w = openedIn();
   // ホーム画面のアプリには届かないと分かっているので、流す前から案内する(流してから広告でがっかりしないように)
   if (w === 'app') return 'ホーム画面のアプリには自分の Premium が届かず、広告が出ます。1回の準備で広告なしにできます';
+  if (w === 'native') return premium === false ? 'YouTube に自分のアカウントでログインすると、広告なしで流れます（1回だけ）' : null;
   return premium === false ? '自分の Premium が届いていません（広告が出ることがあります）' : null;
 }
 
@@ -104,6 +114,17 @@ const linkUrl = () => (DESK_IPAD ? 'https://www.youtube.com/t/terms?noapp=1' : Y
 // このタブ(いちばん外側の画面)から YouTube を別のタブで開く。戻ってきたら onBack(プレーヤーを作り直す)。
 // 押したその場で呼ぶこと(あとからだと、新しいタブを開かせてもらえない)
 export function linkYouTube(onBack) {
+  if (NATIVE) {
+    askApp('login')
+      .then((r) => {
+        linkedAt = Date.now();
+        reportPremium({ from: 'link', step: 'native', login: !!r?.login });
+        if (r?.login) onBack?.();
+        else toast('まだ YouTube にログインしていません', { ms: 3500 });
+      })
+      .catch((e) => reportPremium({ from: 'link', step: 'native', err: String(e?.message || e).slice(0, 200) }));
+    return true;
+  }
   let w = null;
   const url = linkUrl();
   const t0 = Date.now();
@@ -200,6 +221,8 @@ export function PremiumHelp({ open, onClose, premium = null, songId = null, vide
       onLink();
     } else linkYouTube(() => toast('戻りました。曲を流すと、Premium が届いたかが分かります', { ms: 4500 }));
   };
+
+  if (w === 'native') return html`<${NativeHelp} open=${open} onClose=${onClose} ok=${now} onLogin=${link} />`;
 
   const setting = chrome
     ? html`<li>iPhone・iPad の<b>設定アプリ</b> → アプリ → <b>Chrome</b> →「<b>Web サイト越えトラッキングを許可</b>」を<b>オン</b><small>Chrome で見るほかのサイトでも、広告会社などにサイトをまたいで追われやすくなります（Safari はそのまま）。</small></li>`
@@ -305,6 +328,24 @@ export function PremiumHelp({ open, onClose, premium = null, songId = null, vide
   </${Sheet}>`;
 }
 
+// 専用アプリの中の案内。ログインのボタン1つだけ
+function NativeHelp({ open, onClose, ok, onLogin }) {
+  const [login, setLogin] = useState(null);
+  React.useEffect(() => {
+    if (open) askApp('status').then((r) => setLogin(!!r?.login), () => {});
+  }, [open]);
+  return html`<${Sheet} open=${open} onClose=${onClose} title="広告なしで流す（YouTube Premium）">
+    ${ok === true
+      ? html`<p className="prem-now">自分の Premium で流れています（広告なし）</p>`
+      : login
+        ? html`<p className=${'prem-now' + (ok === false ? ' is-bad' : '')}>${ok === false ? 'YouTube にはログイン済みですが、Premium がまだ届いていません。Premium に入っているアカウントか確かめてください' : 'YouTube にログイン済みです。曲を流すと、Premium が届いているかがここに出ます'}</p>`
+        : html`<p className="prem-now is-bad">YouTube に自分のアカウントでログインすると、広告なしで流れます（1回だけ）</p>`}
+    <div className="row-gap"><button className=${'btn' + (ok === true ? '' : ' btn-primary')} onClick=${onLogin}>${login ? 'YouTube のアカウントを見る' : 'YouTube にログイン'}</button></div>
+    <p className="panel-note">パスワードは Google の画面に直接入れます。ひきがたりは読まず、残しません。</p>
+    <p className="panel-note">画面を消すと動画がいったん止まることがあります。そのときは、ロック画面の ▶ を押すと続きから流れます。</p>
+  </${Sheet}>`;
+}
+
 // Safari・Chrome で開くと出る下のバー(アドレス欄など)を小さくする方法。譜面をなぞると縮むのは slimbar.js
 function BarGuide({ chrome, app }) {
   return html`<details className="prem-more">
@@ -348,7 +389,7 @@ function PageGuide({ songId, video, onClose, onLeave }) {
 export function PremiumLine({ songId = null, video = null, premium = null, onLink = null, onLeave = null }) {
   const [open, setOpen] = useState(false);
   const ok = premium ?? seenPremium()?.ok ?? null;
-  const hint = ok === true ? 'この開き方では、自分の Premium で流れています' : openedIn() === 'app' ? 'ホーム画面のアプリには届きません。1回だけの準備を見る' : ok === false ? 'まだ届いていません。1回だけの準備を見る' : '動画に自分の Premium を効かせて、広告なしで流す';
+  const hint = ok === true ? 'この開き方では、自分の Premium で流れています' : NATIVE ? 'YouTube にログインすると、広告なしで流れます（1回だけ）' : openedIn() === 'app' ? 'ホーム画面のアプリには届きません。1回だけの準備を見る' : ok === false ? 'まだ届いていません。1回だけの準備を見る' : '動画に自分の Premium を効かせて、広告なしで流す';
   return html`<div className="menu-group">
     <button className="menu-item" onClick=${() => setOpen(true)}>
       <${Icon} name="video" />

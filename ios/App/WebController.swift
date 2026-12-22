@@ -9,6 +9,7 @@ final class WebController: UIViewController {
     private var saves: [ObjectIdentifier: URL] = [:]
     private var light = false
     private let failed = UIStackView()
+    private var hold = UIBackgroundTaskIdentifier.invalid
 
     override var preferredStatusBarStyle: UIStatusBarStyle { light ? .lightContent : .darkContent }
 
@@ -42,7 +43,20 @@ final class WebController: UIViewController {
             DispatchQueue.main.async { self?.tint() }
         })
         NotificationCenter.default.addObserver(self, selector: #selector(back), name: UIApplication.didBecomeActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(away), name: UIApplication.didEnterBackgroundNotification, object: nil)
         load()
+    }
+
+    // 画面を消した・ほかのアプリにしたとき、ひきがたりが曲を流し直すまでの少しのあいだ、アプリを眠らせない(流れ出せば、そのまま続く)
+    @objc private func away() {
+        rest()
+        hold = UIApplication.shared.beginBackgroundTask { [weak self] in self?.rest() }
+    }
+
+    private func rest() {
+        if hold == .invalid { return }
+        UIApplication.shared.endBackgroundTask(hold)
+        hold = .invalid
     }
 
     private func load() {
@@ -83,6 +97,7 @@ final class WebController: UIViewController {
     }
 
     @objc private func back() {
+        rest()
         if !failed.isHidden { load() }
     }
 

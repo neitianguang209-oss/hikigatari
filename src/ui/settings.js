@@ -89,6 +89,8 @@ function PremiumRow() {
   const here = seenPremium();
   const hint = openedIn() === 'app' && !here?.ok
     ? 'いまは「ホーム画面のアプリ」で開いているので届きません。1回の準備で広告なしにできます'
+    : openedIn() === 'native' && !here?.ok
+    ? 'YouTube に自分のアカウントでログインすると、広告なしで流れます（1回だけ）'
     : !here
     ? 'この端末では、まだ分かりません（原曲の動画を流すと分かります）'
     : here.ok

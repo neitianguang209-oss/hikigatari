@@ -84,7 +84,8 @@ export function deviceLabel() {
   else if (/Windows/.test(ua)) d = 'Windows PC';
   else if (/Macintosh/.test(ua)) d = 'Mac';
   let b = '';
-  if (standalone) b = 'ホーム画面';
+  if (window.hkNative) b = '専用アプリ';
+  else if (standalone) b = 'ホーム画面';
   else if (/Edg\/|EdgiOS\//.test(ua)) b = 'Edge';
   else if (/FxiOS\//.test(ua)) b = 'Firefox';
   else if (/CriOS|Chrome\//.test(ua)) b = 'Chrome';
