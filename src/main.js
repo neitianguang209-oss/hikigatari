@@ -7,6 +7,7 @@ import { useRoute, go } from './lib/router.js';
 import { initStore, startAutoSync, lib } from './lib/store.js';
 import { deviceKey, onUnpaired } from './lib/api.js';
 import { applyTheme } from './lib/prefs.js';
+import './ui/fullscreen.js'; // iPhone・iPad の Safari: 画面を押したら全画面にして、バーを消す
 import { Home, Search, OpenFrom } from './ui/home.js';
 import { SongPage } from './ui/song.js';
 import { ArtistPage } from './ui/artist.js';

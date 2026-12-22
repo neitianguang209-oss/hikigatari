@@ -262,7 +262,7 @@ export function PremiumHelp({ open, onClose, premium = null, songId = null, vide
         : html`<div className="panel-field">
             <div className="panel-field-label">準備は1回だけ。「Premium」と出れば、次からは何も押さずに広告なし</div>
             ${w === 'app'
-              ? html`<p className="panel-note">iPhone・iPad の決まりで、ホーム画面のアプリの中の YouTube には、自分のログインを渡せません（何回つないでも同じでした）。<b>Safari で開くアイコン</b>に替えると渡せます。曲・お気に入り・設定はそのまま使えます。</p>`
+              ? html`<p className="panel-note">iPhone・iPad の決まりで、ホーム画面のアプリの中の YouTube には、自分のログインを渡せません（何回つないでも同じでした）。<b>Safari で開くアイコン</b>に替えると渡せます。バーも下の手順で消せるので、見た目はいまと同じです。曲・お気に入り・設定はそのまま使えます。</p>`
               : null}
             ${steps}
           </div>`}
@@ -305,19 +305,42 @@ export function PremiumHelp({ open, onClose, premium = null, songId = null, vide
   </${Sheet}>`;
 }
 
-// Safari・Chrome で開くと出る下のバー(アドレス欄など)を小さくする方法。譜面をなぞると縮むのは slimbar.js
+// Safari で開くと出るバー(アドレス欄など)を丸ごと消す手順(fullscreen.js)。iPad は何もしなくてよく、iPhone は切り替えを1つ
+const PHONE = /iPhone|iPod/.test(ua);
+const hasFull = () => !!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen);
+
+export function BarSteps({ app = false }) {
+  const tail = '下へ速くなぞるとバーが戻り、次に画面を押すとまた消えます。左上の × で戻したときは、別の画面へ移るまで出たままです。';
+  if (!PHONE || (hasFull() && !app))
+    return html`<p className="panel-note">${app ? 'Safari で開くアイコンに替えたあと、' : ''}<b>画面のどこかを1回押すと、バーが丸ごと消えます</b>（ホーム画面のアプリと同じ見た目）。${tail}</p>`;
+  return html`<${React.Fragment}>
+    <ol className="prem-steps prem-guide">
+      <li>iPhone の<b>設定アプリ</b> → アプリ → <b>Safari</b> → いちばん下の<b>詳細</b> →「<b>機能フラグ</b>」→「<b>Fullscreen API</b>」を<b>オン</b><small>英語の名前が ABC 順に並んでいます（F のところ）。ほかの項目はさわらないでください。</small></li>
+      <li><b>Safari を一度終わらせて</b>、ひきがたりを開き直す</li>
+      <li>画面のどこかを1回押す。バーが消えれば成功<small>${tail}</small></li>
+    </ol>
+    <p className="panel-note">Apple が試験中として隠している切り替えです。オンにすると、Safari で見るほかのサイトも画面いっぱいの表示を使えるようになります。元に戻すには、同じ場所でオフにします。iOS の版によっては、出てこない・効かないことがあります。</p>
+  </${React.Fragment}>`;
+}
+
 function BarGuide({ chrome, app }) {
-  return html`<details className="prem-more">
-    <summary>下のバー（アドレス欄）が邪魔なとき</summary>
-    <ul className="prem-steps">
-      <li>曲の画面で<b>譜面を上へなぞる</b>と、バーが縮みます。譜面を戻しても縮んだままで、縮んだバーを押すと元に戻ります</li>
-      ${chrome
-        ? null
-        : html`<li>もっと広くするには（1回だけ）: 設定アプリ → アプリ → Safari →「タブ」を「<b>上</b>」に。アドレス欄が画面の上へ移り、なぞると下のボタンの列がしまわれます</li>
-            <li>なぞらずに縮めるには: アドレス欄の左のボタン →「<b>ツールバーを非表示</b>」（見えないときは「…」の中）</li>`}
-      <li>いまの iPhone では、ウェブページの側からバーを完全に消す方法がありません${app ? '。いま開いている「ホーム画面のアプリ」にはバーが出ませんが、自分の Premium が届きません' : ''}</li>
-    </ul>
-  </details>`;
+  return html`<${React.Fragment}>
+    <div className="panel-field">
+      <div className="panel-field-label">アドレス欄などのバーを丸ごと消す</div>
+      ${chrome && PHONE ? html`<p className="panel-note">iPhone の Chrome では消せません。<b>Safari</b> で開くと消せます。</p>` : html`<${BarSteps} app=${app} />`}
+    </div>
+    ${PHONE && (app || !hasFull())
+      ? html`<details className="prem-more">
+          <summary>切り替えを変えずに、バーを小さくする</summary>
+          <ul className="prem-steps">
+            <li>曲の画面で<b>譜面を上へなぞる</b>と、バーが縮みます。譜面を戻しても縮んだままで、縮んだバーを押すと元に戻ります</li>
+            ${chrome
+              ? null
+              : html`<li>なぞらずに縮めるには: アドレス欄の左のボタン →「<b>ツールバーを非表示</b>」（見えないときは「…」の中）</li>`}
+          </ul>
+        </details>`
+      : null}
+  </${React.Fragment}>`;
 }
 
 // 設定を変えずに使える、もう1つの方法(YouTube のページそのものの下に譜面を出す)
