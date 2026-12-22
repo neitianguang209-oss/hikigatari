@@ -11,7 +11,8 @@
 //  - 同じくタブで、設定を変えない場合: そのタブから YouTube を開いて1回タップすると、そのタブを閉じるまで届くことがある(「つなぐ」。
 //    ポップアップでのログイン用に Safari に残っている仕組み)
 //  - iPhone・iPad の専用アプリ(ios/。window.hkNative がある): 下のバーが無く、アプリの中で YouTube に1回ログインすれば届く。
-//    アプリの Info.plist で「この2つのサイトのあいだはログインの受け渡しを止めない」と決めてある(WKAppBoundDomains)
+//    サイトをまたぐ受け渡しを止める仕組みを、そのアプリの中だけ切ってある(ios/App/Web.swift の passage。Safari の設定をオフにするのと同じ働き)。
+//    2026-12-22 にシミュレーターで、アプリの中の YouTube の Cookie が枠まで届くのを確かめた(切らない形では届かない)
 //  - どの設定にもよらない方法: YouTube のページそのものの下に譜面を出す(Userscripts の台本 hikigatari-yt.user.js。host.js)
 // 広告を消す・飛ばす・隠すことは、YouTube の決まりでできない。YouTube アプリへ飛ばす方式も使わない(本人の希望)
 // youtube.com への普通のリンクは iPhone では YouTube アプリが横取りする。?noapp=1 を付けるとブラウザのまま開く
@@ -60,7 +61,7 @@ export function reportPremium(result) {
       where: deviceLabel(),
       ua: ua.slice(0, 300),
       standalone: isStandalone(),
-      native: NATIVE ? window.hkNative.build || '?' : undefined,
+      native: NATIVE ? `${window.hkNative.build || '?'}${window.hkNative.pass ? '' : ' 受け渡しを切れず'}` : undefined,
       v: APP_VERSION,
       linkedAgo: linkedAt ? Math.round((Date.now() - linkedAt) / 1000) : null,
     };
