@@ -66,6 +66,17 @@ Save-Icon 512 'icon-maskable-512.png' $false
 Save-Icon 180 'icon-180.png' $false
 Save-Icon 32 'favicon-32.png' $true
 
+# iPhone・iPad の専用アプリ用(1024px・すき間なしの四角・透明なし。角は端末が丸める)
+$ios = Join-Path $root '..\ios\App\Assets.xcassets\AppIcon.appiconset'
+if (Test-Path $ios) {
+  $bmp = New-Object System.Drawing.Bitmap(1024, 1024, [System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
+  $g = [System.Drawing.Graphics]::FromImage($bmp)
+  $g.DrawImage($src, 0, 0, 1024, 1024)
+  $bmp.Save((Join-Path $ios 'icon.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+  $g.Dispose()
+  $bmp.Dispose()
+}
+
 $src.Dispose()
 Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
 Write-Host "Icons rendered in $root"
