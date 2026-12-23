@@ -1,0 +1,492 @@
+# テーマ別リストの中身。「## id」の下に「曲名|アーティスト」を1行ずつ。
+# 「@tag 名前」「@list 名前」は U-FRET の特集・ランキングをそのまま使う。「-曲名|アーティスト」は、そこから外す曲
+# 直したら tools/build-themes.py を動かして src/data/themes.js を作り直す
+
+## oudou
+チェリー|スピッツ
+空も飛べるはず|スピッツ
+小さな恋のうた|MONGOL800
+歌うたいのバラッド|斉藤和義
+マリーゴールド|あいみょん
+君はロックを聴かない|あいみょん
+高嶺の花子さん|back number
+花束|back number
+ひまわりの約束|秦基博
+糸|中島みゆき
+さよならエレジー|菅田将暉
+丸の内サディスティック|椎名林檎
+ロビンソン|スピッツ
+楓|スピッツ
+3月9日|レミオロメン
+夏色|ゆず
+栄光の架橋|ゆず
+奏(かなで)|スキマスイッチ
+カブトムシ|aiko
+愛を伝えたいだとか|あいみょん
+裸の心|あいみょん
+ハルノヒ|あいみょん
+ドライフラワー|優里
+シンデレラボーイ|Saucy Dog
+いつか|Saucy Dog
+恋人ごっこ|マカロニえんぴつ
+なんでもないよ、|マカロニえんぴつ
+猫|DISH//
+香水|瑛人
+魔法の絨毯|川崎鷹也
+怪獣の花唄|Vaundy
+Pretender|Official髭男dism
+115万キロのフィルム|Official髭男dism
+Lemon|米津玄師
+アイネクライネ|米津玄師
+カタオモイ|Aimer
+風になる|つじあやの
+たばこ|コレサワ
+青いベンチ|サスケ
+今宵の月のように|エレファントカシマシ
+若者のすべて|フジファブリック
+天体観測|BUMP OF CHICKEN
+HANABI|Mr.Children
+名もなき詩|Mr.Children
+One more time,One more chance|山崎まさよし
+歩いて帰ろう|斉藤和義
+ずっと好きだった|斉藤和義
+CHE.R.RY|YUI
+リンダ リンダ|THE BLUE HEARTS
+真夏の果実|サザンオールスターズ
+いとしのエリー|サザンオールスターズ
+さくら(独唱)|森山直太朗
+I LOVE YOU|尾崎豊
+メロディー|玉置浩二
+少年時代|井上陽水
+なごり雪|イルカ
+乾杯|長渕剛
+上を向いて歩こう|坂本九
+Stand By Me|BEN E.KING
+Let It Be|The Beatles
+
+## winter
+粉雪|レミオロメン
+雪の華|中島美嘉
+ヒロイン|back number
+クリスマスソング|back number
+白い恋人達|桑田佳祐
+スノースマイル|BUMP OF CHICKEN
+雪月花|ヤングスキニー
+冬がはじまるよ|槇原敬之
+いつか|ゆず
+ロマンスの神様|広瀬香美
+ゲレンデがとけるほど恋したい|広瀬香美
+winter fall|L'Arc~en~Ciel
+Winter,again|GLAY
+White Love|SPEED
+DEPARTURES|globe
+冬のうた|Kiroro
+Lovers Again|EXILE
+北風 ～君にとどきますように～|槇原敬之
+冬の花|宮本浩次
+冬のはなし|ギヴン
+雪国|ヨルシカ
+冬眠|ヨルシカ
+雪の音|Novelbright
+冬が終わる前に|清水翔太
+また冬が終わって|ヤングスキニー
+冬と春|back number
+雪が降る町|ユニコーン
+snow drop|L'Arc~en~Ciel
+WHITE BREATH|T.M.Revolution
+冬のプレゼント|もさを。
+なごり雪|イルカ
+冬の稲妻|アリス
+外は白い雪の夜|吉田拓郎
+悲しみは雪のように|浜田省吾
+冬が来る前に|紙ふうせん
+津軽海峡・冬景色|石川さゆり
+雪國|吉幾三
+白い冬|ふきのとう
+Snowman|Sia
+
+## xmas
+クリスマスソング|back number
+クリスマス・イブ|山下達郎
+いつかのメリークリスマス|B'z
+白い恋人達|桑田佳祐
+恋人がサンタクロース|松任谷由実
+All I Want For Christmas Is You|Mariah Carey
+Last Christmas|Wham!
+すてきなホリデイ|竹内まりや
+Happy Xmas (War Is Over)|John Lennon
+メリクリ|BoA
+クリスマスキャロルの頃には|稲垣潤一
+ハピネス|AI
+スターライトパレード|SEKAI NO OWARI
+サイレント・イヴ|辛島美登里
+Santa Tell Me|Ariana Grande
+サンタが街にやってくる（Santa Claus Is Coming to Town）|クリスマスソング
+Jingle Bell Rock|Bobby Helms
+聖なる夜の贈り物|秦基博
+サンタクロース|ELLEGARDEN
+クリスマス|JUDY AND MARY
+クリスマス・ラブ～涙のあとには白い雪が降る～|サザンオールスターズ
+雪のクリスマス|DREAMS COME TRUE
+Holy Snowy Night|コブクロ
+White Christmas|ビング・クロスビー
+The Christmas Song (Merry Christmas to You)|Nat King Cole
+ジングルベル|クリスマスソング
+あわてんぼうのサンタクロース|クリスマスソング
+赤鼻のトナカイ|クリスマスソング
+きよしこの夜（聖夜）|クリスマスソング
+We Wish You a Merry Christmas|クリスマスソング
+もろびとこぞりて|クリスマスソング
+
+## spring
+桜|コブクロ
+さくら(独唱)|森山直太朗
+SAKURA|いきものがかり
+桜坂|福山雅治
+チェリー|スピッツ
+春の歌|スピッツ
+春よ、来い|松任谷由実
+春泥棒|ヨルシカ
+春を告げる|yama
+春雷|米津玄師
+冬と春|back number
+春を歌にして|back number
+CHE.R.RY|YUI
+桜の時|aiko
+花は桜 君は美し|いきものがかり
+桜色舞うころ|中島美嘉
+青春病|藤井風
+青春と一瞬|マカロニえんぴつ
+春愁|Mrs. GREEN APPLE
+3月9日|レミオロメン
+手紙 ～拝啓 十五の君へ～|アンジェラ・アキ
+YELL|いきものがかり
+卒業写真|荒井由実(松任谷由実)
+友 ～旅立ちの時～|ゆず
+道|EXILE
+遥か|GReeeeN
+ツバサ|アンダーグラフ
+未来へ|Kiroro
+Best Friend|Kiroro
+ガーネット|奥華子
+オレンジ|SMAP
+サラバ青春|チャットモンチー
+卒業|尾崎豊
+旅立ちの日に・・・|川嶋あい
+贈る言葉|海援隊
+想い出がいっぱい|H2O
+なごり雪|イルカ
+旅立ちの日に|童謡・唱歌・合唱
+
+## summer
+夏色|ゆず
+青と夏|Mrs. GREEN APPLE
+打上花火|DAOKO×米津玄師
+若者のすべて|フジファブリック
+わたがし|back number
+高嶺の花子さん|back number
+マリーゴールド|あいみょん
+真夏の夜の匂いがする|あいみょん
+真夏の果実|サザンオールスターズ
+TSUNAMI|サザンオールスターズ
+少年時代|井上陽水
+secret base～君がくれたもの～|ZONE
+夏祭り|Whiteberry
+花火|aiko
+夏の終わり|森山直太朗
+点描の唄(feat.井上苑子)|Mrs. GREEN APPLE
+夏の影|Mrs. GREEN APPLE
+花に亡霊|ヨルシカ
+ただ君に晴れ|ヨルシカ
+夏夜のマジック|indigo la End
+君と夏フェス|SHISHAMO
+夏の恋人|SHISHAMO
+SUMMER SONG|YUI
+君がくれた夏|家入レオ
+赤い花火|back number
+海の声|浦島太郎(桐谷健太)
+海の幽霊|米津玄師
+海と山椒魚|米津玄師
+サマーヌード|真心ブラザーズ
+祭りのあと|桑田佳祐
+イケナイ太陽|ORANGE RANGE
+夏霞|あたらよ
+さよなら夏の日|山下達郎
+夏の終りのハーモニー|井上陽水・安全地帯
+あー夏休み|TUBE
+夏の日の1993|class
+何も言えなくて…夏|JAYWALK
+チャコの海岸物語|サザンオールスターズ
+
+## autumn
+セプテンバーさん|RADWIMPS
+楓|スピッツ
+金木犀の夜|きのこ帝国
+赤黄色の金木犀|フジファブリック
+茜色の約束|いきものがかり
+今宵の月のように|エレファントカシマシ
+三日月|絢香
+秋の気配|オフコース
+秋桜|山口百恵
+恋音と雨空|AAA
+September|アース・ウィンド・アンド・ファイアー
+Wake Me Up When September Ends|Green Day
+もう恋なんてしない|槇原敬之
+FLY ME TO THE MOON|CLAIRE
+紅葉(もみじ)|童謡・唱歌・合唱
+
+## love
+花束|back number
+魔法の絨毯|川崎鷹也
+カタオモイ|Aimer
+なんでもないよ、|マカロニえんぴつ
+ベテルギウス|優里
+恋|星野源
+小さな恋のうた|MONGOL800
+キセキ|GReeeeN
+Wherever you are|ONE OK ROCK
+115万キロのフィルム|Official髭男dism
+君はロックを聴かない|あいみょん
+ハルノヒ|あいみょん
+歌うたいのバラッド|斉藤和義
+ひまわりの約束|秦基博
+糸|中島みゆき
+虹|菅田将暉
+家族になろうよ|福山雅治
+アイノカタチ feat.HIDE(GReeeeN)|MISIA
+ハナミズキ|一青窈
+わたがし|back number
+日曜日|back number
+カブトムシ|aiko
+チェリー|スピッツ
+純恋歌|湘南乃風
+バンザイ ～好きでよかった～|ウルフルズ
+花束のかわりにメロディーを|清水翔太
+気まぐれロマンティック|いきものがかり
+三日月|絢香
+たしかなこと|小田和正
+抱きしめたい|Mr.Children
+しるし|Mr.Children
+未来予想図II|DREAMS COME TRUE
+TRUE LOVE|藤井フミヤ
+OH MY LITTLE GIRL|尾崎豊
+I LOVE YOU|尾崎豊
+いとしのエリー|サザンオールスターズ
+Get Along Together|山根康広
+てんとう虫のサンバ|チェリッシュ
+Perfect|エド・シーラン
+Can't Help Falling In Love|Elvis Presley
+Just The Way You Are|Billy Joel
+
+## broken
+ドライフラワー|優里
+Pretender|Official髭男dism
+ハッピーエンド|back number
+幸せ|back number
+恋|back number
+シンデレラボーイ|Saucy Dog
+いつか|Saucy Dog
+恋人ごっこ|マカロニえんぴつ
+ブルーベリー・ナイツ|マカロニえんぴつ
+別の人の彼女になったよ|wacci
+猫|DISH//
+香水|瑛人
+裸の心|あいみょん
+たばこ|コレサワ
+部屋|シャイトープ
+栞|クリープハイプ
+そっけない|RADWIMPS
+me me she|RADWIMPS
+366日|HY
+奏(かなで)|スキマスイッチ
+楓|スピッツ
+One more time,One more chance|山崎まさよし
+瞳をとじて|平井堅
+First Love|宇多田ヒカル
+もう恋なんてしない|槇原敬之
+青いベンチ|サスケ
+さよならエレジー|菅田将暉
+プラネタリウム|大塚愛
+M|プリンセス プリンセス
+最後の雨|中西保志
+シングルベッド|シャ乱Q
+Yesterday|The Beatles
+Tears In Heaven|Eric Clapton
+
+## cheer
+栄光の架橋|ゆず
+僕のこと|Mrs. GREEN APPLE
+全力少年|スキマスイッチ
+負けないで|ZARD
+終わりなき旅|Mr.Children
+Tomorrow never knows|Mr.Children
+どんなときも。|槇原敬之
+愛は勝つ|KAN
+拝啓、少年よ|Hump Back
+怪獣の花唄|Vaundy
+天体観測|BUMP OF CHICKEN
+ワタリドリ|[Alexandros]
+リンダ リンダ|THE BLUE HEARTS
+世界はそれを愛と呼ぶんだぜ|サンボマスター
+瞳|大原櫻子
+あとひとつ|FUNKY MONKEY BABYS
+YELL|いきものがかり
+手紙 ～拝啓 十五の君へ～|アンジェラ・アキ
+遥か|GReeeeN
+田園|玉置浩二
+笑えれば|ウルフルズ
+歩いて帰ろう|斉藤和義
+僕が僕であるために|尾崎豊
+時代|中島みゆき
+夢をあきらめないで|岡村孝子
+明日があるさ|坂本九
+明日晴れるかな|桑田佳祐
+桜|コブクロ
+ダイヤモンド|コブクロ
+SUN|星野源
+ケセラセラ|Mrs. GREEN APPLE
+Don't Stop Me Now|Queen
+
+## night
+今宵の月のように|エレファントカシマシ
+若者のすべて|フジファブリック
+踊り子|Vaundy
+napori|Vaundy
+今夜このまま|あいみょん
+夏夜のマジック|indigo la End
+丸の内サディスティック|椎名林檎
+ブルーベリー・ナイツ|マカロニえんぴつ
+晩餐歌 弾き語りver.|tuki.
+夜明けと蛍|初音ミク
+メロディー|玉置浩二
+歌うたいのバラッド|斉藤和義
+スパークル|RADWIMPS
+東京|くるり
+夜空ノムコウ|SMAP
+見上げてごらん夜の星を|坂本九
+SWEET MEMORIES|松田聖子
+駅|竹内まりや
+Just The Two Of Us (feat. Bill Withers)|Grover Washington Jr.
+Don't Know Why|Norah Jones
+FLY ME TO THE MOON|CLAIRE
+Moon River|オードリー・ヘプバーン
+Wonderful Tonight|Eric Clapton
+What A Wonderful World|Louis Armstrong
+Close to You|Carpenters
+The Sound of Silence|Simon & Garfunkel
+
+## heisei
+ロビンソン|スピッツ
+名もなき詩|Mr.Children
+TSUNAMI|サザンオールスターズ
+世界に一つだけの花|SMAP
+夜空ノムコウ|SMAP
+桜坂|福山雅治
+First Love|宇多田ヒカル
+Everything|MISIA
+粉雪|レミオロメン
+ハナミズキ|一青窈
+雪の華|中島美嘉
+瞳をとじて|平井堅
+さくら(独唱)|森山直太朗
+天体観測|BUMP OF CHICKEN
+全力少年|スキマスイッチ
+secret base～君がくれたもの～|ZONE
+アゲハ蝶|ポルノグラフィティ
+サウダージ|ポルノグラフィティ
+キセキ|GReeeeN
+純恋歌|湘南乃風
+三日月|絢香
+涙そうそう|夏川りみ
+島唄|THE BOOM
+さくらんぼ|大塚愛
+CHE.R.RY|YUI
+Love so sweet|嵐
+Hello,Again～昔からある場所～|My Little Lover
+負けないで|ZARD
+どんなときも。|槇原敬之
+愛は勝つ|KAN
+TRUE LOVE|藤井フミヤ
+世界が終るまでは…|WANDS
+君がいるだけで|米米CLUB
+WOW WAR TONIGHT ～時には起こせよムーヴメント～|H Jungle with t
+そばかす|JUDY AND MARY
+カブトムシ|aiko
+あの紙ヒコーキ くもり空わって|19
+アンマー|かりゆし58
+
+## showa
+上を向いて歩こう|坂本九
+見上げてごらん夜の星を|坂本九
+なごり雪|イルカ
+神田川|かぐや姫
+心の旅|チューリップ
+青春の影|チューリップ
+サボテンの花|チューリップ
+卒業写真|荒井由実(松任谷由実)
+やさしさに包まれたなら|荒井由実(松任谷由実)
+ルージュの伝言|荒井由実(松任谷由実)
+ひこうき雲|荒井由実(松任谷由実)
+時代|中島みゆき
+いとしのエリー|サザンオールスターズ
+夢の中へ|井上陽水
+落陽|吉田拓郎
+今日までそして明日から|吉田拓郎
+冬の稲妻|アリス
+贈る言葉|海援隊
+いい日旅立ち|山口百恵
+秋桜|山口百恵
+赤いスイートピー|松田聖子
+SWEET MEMORIES|松田聖子
+ワインレッドの心|安全地帯
+悲しみにさよなら|安全地帯
+恋におちて～Fall in Love～|小林明子
+時の流れに身をまかせ|テレサ・テン
+銀河鉄道999|ゴダイゴ
+ガンダーラ|ゴダイゴ
+タッチ|岩崎良美
+フレンズ|レベッカ
+巡恋歌|長渕剛
+乾杯|長渕剛
+とんぼ|長渕剛
+I LOVE YOU|尾崎豊
+15の夜|尾崎豊
+リンダ リンダ|THE BLUE HEARTS
+悲しみは雪のように|浜田省吾
+津軽海峡・冬景色|石川さゆり
+天城越え|石川さゆり
+川の流れのように|美空ひばり
+
+## western
+@tag 洋楽
+-We Wish You a Merry Christmas|クリスマスソング
+-White Christmas|ビング・クロスビー
+-Jingle Bell Rock|Bobby Helms
+-Santa Tell Me|Ariana Grande
+-Last Christmas|Wham!
+-All I Want For Christmas Is You|Mariah Carey
+-Happy Xmas (War Is Over)|John Lennon
+-The Christmas Song (Merry Christmas to You)|Nat King Cole
+
+## ghibli
+@tag ジブリ
+-風になる(Acoustic Version)|つじあやの
+
+## anime
+@tag アニメ
+
+## screen
+@tag ドラマ
+@tag 映画
+
+## vocalo
+@tag ボカロ
+
+## all
+@list rank-all
+
+## easy
+@list beginner
+
+## week
+@list rank-week

@@ -1,7 +1,7 @@
 // ひきがたり Service Worker(オフラインでもアプリを開けるように)
 // アプリを更新してデプロイするたびに、CACHE_NAME の番号を必ず上げる。
 // 上げないとブラウザが sw.js の変更を検知できず、古い画面を配信し続ける。
-const CACHE_NAME = 'hikigatari-v69';
+const CACHE_NAME = 'hikigatari-v70';
 const RUNTIME = 'hikigatari-runtime';
 
 const APP_SHELL = [
@@ -11,16 +11,21 @@ const APP_SHELL = [
   './manifest.json',
   './src/main.js',
   './src/config.js',
+  './src/data/themes.js',
   './src/lib/api.js',
+  './src/lib/artists.js',
   './src/lib/host.js',
   './src/lib/lyrics.js',
   './src/lib/mediastore.js',
+  './src/lib/open.js',
   './src/lib/prefs.js',
   './src/lib/queue.js',
   './src/lib/readings.js',
   './src/lib/router.js',
+  './src/lib/scrollmem.js',
   './src/lib/sound.js',
   './src/lib/store.js',
+  './src/lib/themes.js',
   './src/lib/util.js',
   './src/lib/watch.js',
   './src/music/chord.js',
@@ -37,6 +42,7 @@ const APP_SHELL = [
   './src/music/ufret-shapes.js',
   './src/music/piano.js',
   './src/music/pitch.js',
+  './src/music/tunercore.js',
   './src/music/sheet.js',
   './src/music/songkey.js',
   './src/music/sources.js',
@@ -48,6 +54,7 @@ const APP_SHELL = [
   './src/ui/autoscroll.js',
   './src/ui/common.js',
   './src/ui/diagrams.js',
+  './src/ui/discover.js',
   './src/ui/ear.js',
   './src/ui/editor.js',
   './src/ui/lyricstools.js',
@@ -61,6 +68,7 @@ const APP_SHELL = [
   './src/ui/strum.js',
   './src/ui/settings.js',
   './src/ui/song.js',
+  './src/ui/tabs.js',
   './src/ui/tuner.js',
   './src/ui/voicefx.js',
   './src/ui/welcome.js',

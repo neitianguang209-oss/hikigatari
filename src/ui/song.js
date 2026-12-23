@@ -29,6 +29,8 @@ import { lib, useSong, useLibrary, media, local, useSyncState } from '../lib/sto
 import { HOST } from '../lib/host.js';
 import { useSlimBar } from './slimbar.js';
 import { neighbors } from '../lib/queue.js';
+import { openItem } from '../lib/open.js';
+import { artistLink } from '../lib/artists.js';
 import { api } from '../lib/api.js';
 import { usePrefs, getPrefs, setPrefs } from '../lib/prefs.js';
 import { go, back } from '../lib/router.js';
@@ -164,13 +166,14 @@ function TopBar({ song, onMore, onApple, onMusic = null, musicOn = false }) {
   };
   return html`<header className="song-top">
     <button className="icon-btn" onClick=${() => back('/')} aria-label="戻る"><${Icon} name="back" /></button>
-    <div className="song-title">
+    <span className="song-art"><${Artwork} key=${song.artwork || ''} song=${song} size=${38} /></span>
+    <div className=${cx('song-title', (song.title || '').length > 9 && 'is-long')}>
       <div className="t">${song.title || '無題'}${titleNote(song) ? html`<span className="title-note">${titleNote(song)}</span>` : null}</div>
-      <div className="a">${song.artist || ''}</div>
+      ${song.artist ? html`<button className="a" onClick=${() => go(artistLink({ name: song.artist }))} aria-label=${`${song.artist}の曲一覧`}>${song.artist}<${Icon} name="chevron" size=${12} /></button>` : html`<div className="a"></div>`}
     </div>
     ${onMusic
       ? html`<button className=${cx('icon-btn apple-btn', musicOn && 'is-on')} onClick=${onMusic} aria-pressed=${musicOn} aria-label=${musicOn ? '原曲と合わせる: オン（押すとやめる）' : '原曲と合わせる: オフ（押すと原曲を流して譜面と合わせる）'} title=${musicOn ? '原曲と合わせる: オン（押すとやめる）' : '原曲を流して、曲と合わせる'}>
-          <span className="sw-dot" aria-hidden="true"></span><${Icon} name="music" size=${17} /><span>原曲</span><small className="sw-state">${musicOn ? 'ON' : 'OFF'}</small>
+          <span className="sw-dot" aria-hidden="true"></span><span className="sw-text">原曲<small className="sw-state">${musicOn ? 'ON' : 'OFF'}</small></span>
         </button>`
       : onApple
         ? html`<button className="icon-btn apple-btn" onClick=${onApple} aria-label="Apple Music で原曲を聴く" title="Apple Music で原曲を聴く">
@@ -841,7 +844,8 @@ function SongReady({ song, reload }) {
   useEffect(() => {
     const needLen = !song.durationMs && !song.durationTried;
     const needUrl = !song.appleUrl && !song.appleTried;
-    if ((!needLen && !needUrl) || !song.title) return;
+    const needArt = !song.artwork && !song.artTried; // 曲名の横に出すジャケット
+    if ((!needLen && !needUrl && !needArt) || !song.title) return;
     let alive = true;
     (async () => {
       try {
@@ -857,8 +861,9 @@ function SongReady({ song, reload }) {
                 artwork: song.artwork || hit.artworkUrl100,
                 durationTried: true,
                 appleTried: true,
+                artTried: true,
               }
-            : { durationTried: true, appleTried: true },
+            : { durationTried: true, appleTried: true, artTried: true },
         );
       } catch {}
     })();
@@ -1325,14 +1330,14 @@ function SongReady({ song, reload }) {
         <button onClick=${() => stepKey(1)} disabled=${transpose >= 6} aria-label="キーを半音上げる"><${Icon} name="plus" size=${15} stroke=${2.4} /></button>
       </span>
       <button className=${cx('chip', inline && 'is-on')} aria-pressed=${inline} onClick=${() => setSt({ [inlineKey]: !inline })} aria-label="歌詞の上の図">図</button>
-      <button className=${cx('chip', strumOpen && 'is-on')} aria-pressed=${strumOpen} onClick=${() => setStrumOpen(!strumOpen)} aria-label="弾き方（ストローク・アルペジオ）の見本">弾き<span className="lbl-long">方</span></button>
+      <button className=${cx('chip', strumOpen && 'is-on')} aria-pressed=${strumOpen} onClick=${() => setStrumOpen(!strumOpen)} aria-label="弾き方（ストローク・アルペジオ）の見本"><span>弾き<span className="lbl-long">方</span></span></button>
       ${western
         ? html`<button
             className=${cx('chip', prOpts.on && 'is-on', pronBusy && 'is-busy')}
             aria-pressed=${!!prOpts.on}
             onClick=${togglePron}
             aria-label=${prOpts.on ? '読み方（聞こえ方のカタカナ）をやめる' : '読み方（聞こえ方のカタカナ）を出す'}
-          >読み<span className="lbl-long">方</span></button>
+          ><span>読み<span className="lbl-long">方</span></span></button>
           <button
             className=${cx('chip', yakuOn && 'is-on', yakuOn && yaku.state === 'busy' && 'is-busy')}
             aria-pressed=${yakuOn}
@@ -1374,7 +1379,6 @@ function SongReady({ song, reload }) {
         <div className="sheet-inner" style=${{ '--fs': fontScale }}>
           ${song.source === 'ear' ? html`<${EarBanner} song=${song} />` : null}
           <div className="song-head">
-            <${Artwork} song=${song} size=${56} />
             <div className="sheet-meta">
               <div className="sheet-meta-key">
                 ${instrument === 'guitar'
@@ -1874,18 +1878,23 @@ function SongNav({ id }) {
   useLibrary();
   const nb = neighbors(id);
   if (!nb) return null;
-  const prev = nb.prev && lib.get(nb.prev);
-  const next = nb.next && lib.get(nb.next);
-  if ((!prev || prev.deleted) && (!next || next.deleted)) return null;
-  const open = (s) => go('/song/' + s.id, { replace: true });
+  // まだ手元に入れていない曲(テーマ別リスト・アーティストの一覧から)は、押したときに取り込む
+  const at = (id, item) => {
+    const s = id && lib.get(id);
+    return s && !s.deleted ? s : item;
+  };
+  const prev = at(nb.prev, nb.prevItem);
+  const next = at(nb.next, nb.nextItem);
+  if (!prev && !next) return null;
+  const open = (s) => (s.id ? go('/song/' + s.id, { replace: true }) : openItem(s, { replace: true }).catch((e) => toast(e.message, { kind: 'error' })));
   return html`<nav className="song-nav" aria-label="次の曲">
-    ${next && !next.deleted
+    ${next
       ? html`<button className="song-nav-next" onClick=${() => open(next)}>
           <small>次の曲（${nb.label ? nb.label + ' ' : ''}${nb.pos + 1}/${nb.total}）</small>
           <span className="song-nav-row"><${Artwork} song=${next} size=${40} /><span className="song-nav-t"><b>${next.title}</b><span>${next.artist}</span></span><${Icon} name="chevron" /></span>
         </button>`
       : null}
-    ${prev && !prev.deleted
+    ${prev
       ? html`<button className="song-nav-prev" onClick=${() => open(prev)}><${Icon} name="back" size=${16} /> 前の曲: ${prev.title}</button>`
       : null}
   </nav>`;

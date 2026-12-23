@@ -7,7 +7,9 @@ import { useRoute, go } from './lib/router.js';
 import { initStore, startAutoSync, lib } from './lib/store.js';
 import { deviceKey, onUnpaired } from './lib/api.js';
 import { applyTheme } from './lib/prefs.js';
-import { Home, Search, OpenFrom } from './ui/home.js';
+import { Home, Search, OpenFrom, SearchBox } from './ui/home.js';
+import { Discover, ThemeList } from './ui/discover.js';
+import { TabBar, hasTabs } from './ui/tabs.js';
 import { SongPage } from './ui/song.js';
 import { ArtistPage } from './ui/artist.js';
 import { Editor } from './ui/editor.js';
@@ -48,7 +50,7 @@ function App() {
   // 新しい版は、演奏や入力のじゃまにならないとき(ホーム・検索・設定にいて、アプリに戻ってきた瞬間)に自動で入れ替える
   useEffect(() => {
     if (!updated) return;
-    const calm = () => ['/', '', '/search', '/settings'].includes(route.path);
+    const calm = () => ['/', '', '/search', '/settings', '/find', '/list', '/artist'].includes(route.path);
     const onVis = () => document.visibilityState === 'visible' && calm() && location.reload();
     document.addEventListener('visibilitychange', onVis);
     return () => document.removeEventListener('visibilitychange', onVis);
@@ -85,6 +87,8 @@ function App() {
   let m;
   if (path === '/' || path === '') page = html`<${Home} />`;
   else if (path === '/search') page = html`<${Search} q=${params.q || ''} />`;
+  else if (path === '/find') page = html`<${Discover} SearchBox=${SearchBox} />`;
+  else if (path === '/list') page = html`<${ThemeList} key=${params.id || ''} params=${params} />`;
   else if (path === '/artist') page = html`<${ArtistPage} key=${params.name || ''} params=${params} />`;
   else if ((m = path.match(/^\/song\/(.+)$/))) page = html`<${SongPage} key=${m[1]} id=${decodeURIComponent(m[1])} />`;
   else if (path === '/add') page = html`<${Editor} params=${params} />`;
@@ -105,6 +109,7 @@ function App() {
         </div>`
       : null}
     ${page}
+    ${hasTabs(path) ? html`<${TabBar} path=${path} />` : null}
     ${updated
       ? html`<div className="update-banner" role="status">
           <span>新しい版があります</span>

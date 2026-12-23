@@ -7,8 +7,12 @@ import { lib, useLibrary, useSyncState } from '../lib/store.js';
 import { api, apiRetry, lookupAppleMusic } from '../lib/api.js';
 import { usePrefs } from '../lib/prefs.js';
 import { go, back } from '../lib/router.js';
-import { cx, norm, songIdFor, sourceName, formatAgo, baseTitle, sameArtist, signed, artworkUrl, tileColor, titleNote } from '../lib/util.js';
-import { TunerSheet, prepareTuner } from './tuner.js';
+import { cx, norm, songIdFor, sourceName, formatAgo, baseTitle, sameArtist, signed, titleNote } from '../lib/util.js';
+import { openGroup, saveGroup } from '../lib/open.js';
+import { artistOf, localArtists, mergeArtists } from '../lib/artists.js';
+import { useScrollMemory } from '../lib/scrollmem.js';
+import { ArtistHit } from './artist.js';
+import { ThemeRow, useThemes } from './discover.js';
 import { checkWatched } from '../lib/watch.js';
 import { fillKeys, listKey } from '../music/songkey.js';
 import { englishNamesFor, toEnglishQuery } from '../lib/readings.js';
@@ -38,50 +42,6 @@ function rememberQuery(q) {
   const v = (q || '').trim();
   if (!v) return;
   saveRecentQueries([v, ...loadRecentQueries().filter((x) => norm(x) !== norm(v))]);
-}
-
-// ---------------------------------------------------------------- 検索結果を開く(ライブラリに入れて曲画面へ)
-
-export async function openGroup(g, { replace = false } = {}) {
-  const id = await saveGroup(g);
-  go('/song/' + id, { replace });
-}
-
-// 検索結果をライブラリに入れる(開かない)。返すのは曲の ID
-export async function saveGroup(g) {
-  const id = songIdFor(g.title, g.artist);
-  const cur = lib.get(id);
-  const first = g.sources[0];
-  if (cur && !cur.deleted) {
-    await lib.patch(id, {
-      sources: g.sources,
-      artwork: cur.artwork || g.artwork || null,
-      appleId: cur.appleId || g.appleId || null,
-      appleUrl: cur.appleUrl || g.appleUrl || null,
-      durationMs: cur.durationMs || g.durationMs || null,
-      ...(cur.sheet ? {} : { source: cur.source || first.source, sourceId: cur.sourceId || first.id, sourceUrl: cur.sourceUrl || first.url, sourceLabel: cur.sourceLabel ?? first.label }),
-    });
-  } else {
-    await lib.put({
-      id,
-      title: baseTitle(g.title),
-      artist: g.artist || '',
-      artwork: g.artwork || null,
-      appleId: g.appleId || null,
-      appleUrl: g.appleUrl || null,
-      durationMs: g.durationMs || null,
-      source: first.source,
-      sourceId: first.id,
-      sourceUrl: first.url,
-      sourceLabel: first.label || '',
-      sources: g.sources,
-      sheet: null,
-      fav: false,
-      settings: {},
-      createdAt: Date.now(),
-    });
-  }
-  return id;
 }
 
 // ---------------------------------------------------------------- 探すときの照らし合わせ
@@ -144,7 +104,7 @@ function openIn(song, list, label) {
   go('/song/' + song.id);
 }
 
-function SearchBox({ initial = '', autoFocus = false, onSubmit, onType = null }) {
+export function SearchBox({ initial = '', autoFocus = false, onSubmit, onType = null }) {
   const [q, setQRaw] = useState(initial);
   const setQ = (v) => {
     setQRaw(v);
@@ -200,7 +160,6 @@ export function Home() {
     [songs],
   );
   const [recentQ, setRecentQ] = useState(loadRecentQueries);
-  const [tuner, setTuner] = useState(false);
   // 検索欄に打っている言葉。保存している曲からすぐ出す(通信を待たない・オフラインでも)
   const [typing, setTyping] = useState('');
   const typed = useMemo(() => {
@@ -212,6 +171,7 @@ export function Home() {
       .sort((a, b) => (b.fav ? 1 : 0) - (a.fav ? 1 : 0) || (b.openedAt || 0) - (a.openedAt || 0))
       .slice(0, 6);
   }, [typing, songs]);
+  const artists = useArtists(typing, songs, { delay: 350 });
   // 前に開いていた曲(半日以内)。いちばん上からワンタップで戻れるように
   const last = useMemo(() => {
     const s = songs.filter((x) => x.openedAt && x.sheet).sort((a, b) => b.openedAt - a.openedAt)[0];
@@ -251,18 +211,19 @@ export function Home() {
     <header className="home-top">
       <div className="brand"><${Logo} size=${30} /><span>ひきがたり</span></div>
       <div className="home-top-actions">
-        <button className="icon-btn" onClick=${() => { prepareTuner(); setTuner(true); }} aria-label="チューナー" title="チューナー"><${Icon} name="tuner" /></button>
         <button className="icon-btn" onClick=${() => go('/settings')} aria-label="設定" title="設定"><${Icon} name="settings" /></button>
       </div>
     </header>
-    <${TunerSheet} open=${tuner} onClose=${() => setTuner(false)} />
 
     <${SearchBox} onSubmit=${(q) => go('/search?q=' + encodeURIComponent(q))} onType=${setTyping} />
     ${typing.trim()
-      ? html`<section className="type-hits" aria-label="保存している曲から">
+      ? html`<section className="type-hits" aria-label="打っている言葉に合うもの">
+          ${artists.length ? html`<div className="artist-hits">${artists.slice(0, 2).map((a, i) => html`<${ArtistHit} key=${a.name} a=${a} big=${i === 0} />`)}</div>` : null}
           ${typed.length
             ? html`<ul className="song-list">${typed.map((s) => html`<${SongRow} key=${s.id} song=${s} twin=${isTwin(s)} onOpen=${() => openIn(s, typed, `「${typing.trim()}」`)} />`)}</ul>`
-            : html`<p className="muted small type-none">保存している曲には「${typing.trim()}」はありません</p>`}
+            : artists.length
+              ? null
+              : html`<p className="muted small type-none">保存している曲には「${typing.trim()}」はありません</p>`}
           <button className="type-web" onClick=${() => go('/search?q=' + encodeURIComponent(typing.trim()))}>
             <${Icon} name="search" size=${17} /><span>「<b>${typing.trim()}</b>」をネットの譜面から探す</span><${Icon} name="chevron" size=${16} />
           </button>
@@ -284,6 +245,8 @@ export function Home() {
           <button className="icon-btn recent-q-clear" onClick=${() => { saveRecentQueries([]); setRecentQ([]); }} aria-label="最近の検索を消す" title="最近の検索を消す"><${Icon} name="close" size=${15} /></button>
         </div>`
       : null}
+
+    ${!typing.trim() ? html`<${ThemeRow} />` : null}
 
     ${found.map(
       (s) => html`<button key=${s.id} className="watch-card" onClick=${() => go('/song/' + s.id)}>
@@ -373,6 +336,25 @@ export function SyncBadge({ sync }) {
   </button>`;
 }
 
+// 打った言葉に合うアーティスト。手元の名前(保存した曲・テーマ別リスト)はすぐ、そのほかは少し待ってから通信で
+function useArtists(q, songs, { delay = 0 } = {}) {
+  const d = useThemes();
+  const [net, setNet] = useState({ q: '', hit: null });
+  const w = (q || '').trim();
+  useEffect(() => {
+    if (norm(w).length < 2) return;
+    let alive = true;
+    const t = setTimeout(() => {
+      artistOf(w).then((hit) => alive && setNet({ q: w, hit })).catch(() => {});
+    }, delay);
+    return () => {
+      alive = false;
+      clearTimeout(t);
+    };
+  }, [w]);
+  return useMemo(() => (w ? mergeArtists(localArtists(w, songs, d?.artists), net.q === w && net.hit ? [net.hit] : []) : []), [w, songs.length, d, net]);
+}
+
 // ---------------------------------------------------------------- 検索
 
 const searchCache = new Map();
@@ -428,6 +410,16 @@ export function Search({ q }) {
       .slice(0, 5);
   }, [q, L.all().length]);
 
+  // アーティスト: 曲が出そろうのを待たずに、先に出す(曲名で探したときは、名前が全部合う人だけ)
+  const quick = useArtists(q, L.all());
+  const people = useMemo(() => {
+    const k = norm(q);
+    const list = mergeArtists(quick, state.artists || []);
+    const sure = (a) => norm(a.name) === k || a.apId || a.unId;
+    return list.filter(sure).slice(0, 3);
+  }, [quick, state.artists, q]);
+  useScrollMemory('/search?' + q, !state.loading);
+
   const withSheets = state.groups.filter((g) => g.sources.length);
   const twins = sameTitles([...withSheets, ...L.all()]);
   // オルゴール・カラオケ・カバー集などは「譜面がまだ無い曲」にも出さない
@@ -440,9 +432,9 @@ export function Search({ q }) {
       <${SearchBox} initial=${q} onSubmit=${(v) => go('/search?q=' + encodeURIComponent(v), { replace: true })} />
     </header>
 
-    ${!state.loading && state.artists?.length
+    ${people.length
       ? html`<section className="artist-hits" aria-label="アーティスト">
-          ${state.artists.map((a) => html`<${ArtistHit} key=${a.unId} a=${a} />`)}
+          ${people.map((a, i) => html`<${ArtistHit} key=${a.name} a=${a} big=${i === 0} />`)}
         </section>`
       : null}
 
@@ -500,23 +492,6 @@ export function Search({ q }) {
         : null}
     </section>
   </div>`;
-}
-
-// アーティストの候補(押すとその人の曲一覧へ)
-function ArtistHit({ a }) {
-  const [broken, setBroken] = useState(false);
-  return html`<button className="artist-hit" onClick=${() => go(`/artist?name=${encodeURIComponent(a.name)}&un=${a.unId}`)}>
-    <span className="artist-hit-art" style=${a.artwork && !broken ? null : { background: tileColor(a.name) }}>
-      ${a.artwork && !broken
-        ? html`<img src=${artworkUrl(a.artwork, 120)} alt="" width="48" height="48" loading="lazy" onError=${() => setBroken(true)} />`
-        : a.name.trim().slice(0, 1)}
-    </span>
-    <span className="artist-hit-text">
-      <span className="artist-hit-name">${a.name}</span>
-      <span className="artist-hit-sub">アーティスト ・ ${a.count}曲</span>
-    </span>
-    <span className="artist-hit-go">曲一覧<${Icon} name="chevron" size=${16} /></span>
-  </button>`;
 }
 
 function ResultRow({ g, twin }) {

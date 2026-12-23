@@ -1,7 +1,9 @@
 // チューナー(ギターの音合わせ)。マイクの音から高さを測る。音は端末の外に出さない
 // マイクが使えなくても、弦ごとの見本の音は鳴らせる
 // 見た目と使い方は、定番のギターチューナーのアプリにならった形:
-// ・ヘッド(糸巻き)の絵の上に6本の弦。鳴らした弦が光り、合った弦は緑の ✓
+// ・ヘッド(糸巻き)の絵の上に6本の弦。鳴らした弦が光る
+// ・一度OKになった弦は、そのまま完了(印が付いたり消えたりしない)。上には「あと残っている弦」だけを出す
+// ・音の聞き分けと細かい高さは music/tunercore.js
 // ・横の目盛りの上を音名の丸が左右に動き、真ん中の緑に入ればぴったり。下に音の高さの流れ(線)
 // ・自動(どの弦か自動) / 弦を選ぶ(押した弦だけを狙う) / クロマチック(どの音でも)
 // ・チューニングの種類(標準・半音下げ・ドロップD・オープンG など)と、基準の A の高さ(440Hz など)
@@ -19,10 +21,10 @@ import { Icon } from './icons.js';
 import { Sheet } from './common.js';
 import { cx, signed } from '../lib/util.js';
 import { chime, holdPlayback, releasePlayback, audioCtx, beginCapture, endCapture } from '../lib/sound.js';
-import { detectPitch, freqOf, midiOf, rmsOf } from '../music/pitch.js';
+import { freqOf, rmsOf } from '../music/pitch.js';
+import { createTunerCore, createJudge, pickString as whichString, bufferSizeFor, IN_TUNE } from '../music/tunercore.js';
 import { getPrefs, setPrefs } from '../lib/prefs.js';
 const html = htm.bind(React.createElement);
-export { detectPitch };
 
 // チューニングの種類。midi は 6弦 → 1弦、names はその音名
 export const TUNINGS = [
@@ -38,11 +40,12 @@ export const TUNINGS = [
 const stringsOf = (tu) => tu.midi.map((m, i) => ({ n: 6 - i, name: tu.names[i], midi: m }));
 const NOTE = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'];
 const DO = ['ド', 'ド♯', 'レ', 'レ♯', 'ミ', 'ファ', 'ファ♯', 'ソ', 'ソ♯', 'ラ', 'ラ♯', 'シ'];
-const IN_TUNE = 5; // ±5セント以内なら合っている(耳ではまず分からない差。定番のチューナーアプリと同じくらい)
-const IN_TUNE_OUT = 6; // いったん「合った」になったら、6セントを超えるまでは合ったまま(境目でちかちかしない。できあがりのためる分は ±5 のときだけ)
-const DONE_MS = 300; // 合った状態がこれだけたまったら、その弦はできあがり(少しはみ出しても、ためた分は消さない)
 const DONE_KEY = 'hk.tunerDone'; // 合わせ終わった弦を、閉じても20分は覚えておく
 const TICK = 30; // 何ミリ秒ごとに測るか
+// ずれ(セント) → 目盛りの上の位置(%)。真ん中の近くほど広く取って、細かいずれが見えるようにする
+const posOf = (c) => 50 + Math.sign(c) * 50 * (Math.min(50, Math.abs(c)) / 50) ** 0.6;
+// 10セントより小さいずれは、小数1けたまで出す
+const centsText = (c) => (Math.abs(c) < 9.95 ? `${c < 0 ? '−' : c > 0 ? '+' : '±'}${Math.abs(c).toFixed(1)}` : signed(Math.round(c)));
 const TRACE_MS = 3200; // 音の高さの流れを何ミリ秒ぶん出すか
 const MIC = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
 
@@ -83,6 +86,7 @@ function newCtx() {
 }
 
 // マイク → 低いうなり(55Hz 未満)を切る → 高い音(1.5kHz 超)を切る → 解析 → 音量0で出口へ
+//      └ 高い音(2.2kHz 超)だけ → 解析2(弦をはじくカチッという音を見つける)
 function buildGraph(ctx, stream) {
   const src = ctx.createMediaStreamSource(stream);
   const hp = ctx.createBiquadFilter();
@@ -93,7 +97,7 @@ function buildGraph(ctx, stream) {
   lp.frequency.value = 1500;
   lp.Q.value = 0.707;
   const an = ctx.createAnalyser();
-  an.fftSize = 4096;
+  an.fftSize = bufferSizeFor(ctx.sampleRate);
   an.smoothingTimeConstant = 0;
   const mute = ctx.createGain();
   mute.gain.value = 0;
@@ -101,8 +105,17 @@ function buildGraph(ctx, stream) {
   hp.connect(lp);
   lp.connect(an);
   an.connect(mute);
+  const hp2 = ctx.createBiquadFilter();
+  hp2.type = 'highpass';
+  hp2.frequency.value = Math.min(2200, ctx.sampleRate * 0.3);
+  const an2 = ctx.createAnalyser();
+  an2.fftSize = 2048;
+  an2.smoothingTimeConstant = 0;
+  src.connect(hp2);
+  hp2.connect(an2);
+  an2.connect(mute);
   mute.connect(ctx.destination);
-  return { an, nodes: [src, hp, lp, an, mute] };
+  return { an, an2, nodes: [src, hp, lp, an, hp2, an2, mute] };
 }
 
 // 見本の音(はじいた弦に近い、すぐ減衰する音)。f: 周波数
@@ -135,7 +148,8 @@ function playTone(f, c = null) {
 function loadDone(k) {
   try {
     const d = JSON.parse(sessionStorage.getItem(DONE_KEY) || 'null');
-    if (d && d.k === k && Date.now() - d.at < 20 * 60e3) return new Set(d.list);
+    // 途中で閉じたときだけ続きから。6本とも済んだあとに開き直したら、最初から
+    if (d && d.k === k && d.list.length < 6 && Date.now() - d.at < 20 * 60e3) return new Set(d.list);
   } catch {}
   return new Set();
 }
@@ -184,13 +198,12 @@ function Tuner() {
   // 測る処理(setInterval の中)からいまの設定を読むため
   const cfg = useRef({});
   cfg.current = { STRINGS, mode, a4, target };
-  // 合わせ終わった弦(ぴったりが0.5秒続いたら「ピコン」)と、弦ごとの最後のずれ(セント)
+  // 合わせ終わった弦(ぴったりが続いたら「ピコン」。あとで少しずれても外さない)と、弦ごとの最後のずれ(セント)
   const doneKey = `${tuningId}|${a4}`;
   const [done, setDone] = useState(() => loadDone(doneKey));
   const doneRef = useRef(done);
   const [flash, setFlash] = useState(null); // 弦が合った瞬間の大きな「✓ 5弦 OK」
   const flashT = useRef(0);
-  const [last, setLast] = useState({});
   const eng = useRef(null); // いま動いているマイクの仕組み
   const run = useRef(0); // 始め直すたびに増やす(古い処理が後から割り込まないように)
   const alive = useRef(true);
@@ -200,7 +213,6 @@ function Tuner() {
   const resetDone = () => {
     doneRef.current = new Set();
     setDone(new Set());
-    setLast({});
     saveDone(null);
   };
   // 合わせ終わった弦を覚える(チューニングと基準の A が同じあいだだけ)
@@ -324,19 +336,18 @@ function Tuner() {
     const ctx = e.ctx;
     const sr = ctx.sampleRate;
     const buf = new Float32Array(an.fftSize);
-    const hist = [];
+    const { an2 } = e.g;
+    const buf2 = new Float32Array(an2.fftSize);
+    const core = createTunerCore(sr);
+    const judge = createJudge();
     const tr = []; // 音の高さの流れ
-    let floor = null; // まわりの雑音の大きさ
     let lastHeard = performance.now();
     let cur = null; // いま合わせている弦 { n, mm }(ペグを回して音がなめらかに動く間は同じ弦とみなす)
     let quietUntil = 0; // 「ピコン」の音をマイクで拾わないよう、鳴らした直後は測らない
-    let okAcc = 0; // 合っていた時間のたまり(ミリ秒)
-    let okString = null;
-    let okShown = false; // 画面で「合った」を出しているか(出し始めと消すときで幅を変える)
     let lastT = performance.now();
-    let prevLv = 0;
     let lastLevel = -1;
     let shown = null; // 画面に出しているセント(なめらかにする)
+    let noteId = null;
     let lastTrace = 0;
     const pushTrace = (now, c) => {
       tr.push({ t: now, c });
@@ -359,12 +370,8 @@ function Tuner() {
     };
     e.timer = setInterval(() => {
       if (eng.current !== e) return;
-      if (an.getFloatTimeDomainData) an.getFloatTimeDomainData(buf);
-      else {
-        const b8 = new Uint8Array(an.fftSize);
-        an.getByteTimeDomainData(b8);
-        for (let i = 0; i < b8.length; i++) buf[i] = (b8[i] - 128) / 128;
-      }
+      an.getFloatTimeDomainData(buf);
+      an2.getFloatTimeDomainData(buf2);
       const now = performance.now();
       // 音がまったく届いていない(ずっと 0)なら、作り方を変えてやり直す
       if (!e.heard) {
@@ -397,128 +404,93 @@ function Tuner() {
           return;
         }
       }
-      const lv = rmsOf(buf);
-      floor = floor == null ? lv : lv < floor ? (lv + floor) / 2 : Math.min(0.02, floor * 1.003);
-      const m = meterOf(lv);
+      const m = meterOf(rmsOf(buf.subarray(buf.length - 2048)));
       if (Math.abs(m - lastLevel) > 0.02) {
         lastLevel = m;
         setLevel(m);
       }
-      if (now < quietUntil || now < toneUntil.current) return;
+      if (now < quietUntil || now < toneUntil.current) {
+        core.reset(); // 見本の音・ピコンの音を、弦の音として引きずらない
+        return;
+      }
       const { STRINGS: SS, mode: md, a4: A, target: tg } = cfg.current;
       const dt = Math.min(120, now - lastT);
       lastT = now;
-      // 弦をはじいた瞬間(音量が急に上がった)は、音が少し高めに出るので1回だけ測らない
-      const onset = lv > prevLv * 2.2 && lv > 0.004;
-      prevLv = lv;
-      if (onset) return;
-      const p = detectPitch(buf, sr, { gate: Math.max(0.0008, floor * 2.5) });
-      if (!p || p.freq < 60 || p.freq > 1100) {
-        if (now - lastHeard > 1200) {
-          hist.length = 0;
+      const D = doneRef.current;
+      const aim = md === 'pick' && tg ? SS.find((s) => s.n === tg) : null;
+      const r = core.push(buf, now, {
+        strings: md === 'chroma' ? null : SS.map((s) => ({ n: s.n, midi: s.midi, done: D.has(s.n) })),
+        target: aim ? aim.midi : null,
+        a4: A,
+        hiss: rmsOf(buf2),
+      });
+      if (!r || r.attack) {
+        // 音が切れた直後・はじいた直後は、前の表示を少しのあいだ残す(ちらつかせない)
+        if (!r && now - lastHeard > 1200) {
           cur = null;
           shown = null;
-          okAcc = 0;
-          okShown = false;
+          judge.reset();
           setReading(null);
         }
         pushTrace(now, null);
-        if (now - lastHeard > 6000) setHush(true);
+        if (!r && now - lastHeard > 6000) setHush(true);
         return;
       }
-      // 基準の A の高さ(440Hz 以外)は、そのぶん音の番号をずらして数える
-      const mNow = midiOf(p.freq) - 12 * Math.log2(A / 440);
-      // 別の音に変わったら、ならしをやり直す。新しい音は2回続けて聞こえてから出す(弾いた瞬間の雑音で針が飛ばないように)
-      if (hist.length && Math.abs(mNow - hist[hist.length - 1]) > 0.6) {
-        hist.length = 0;
-        shown = null;
-      }
-      hist.push(mNow);
-      if (hist.length > 5) hist.shift();
-      // はっきりした音なら1回目からすぐ出す(待たせない)。あいまいな音は2回続いてから
-      if (hist.length < 2 && !(p.clarity > 0.93)) return;
       lastHeard = now;
       setHush(false);
-      const sorted = [...hist].sort((a, b) => a - b);
-      let mm = sorted[sorted.length >> 1];
+      if (r.id !== noteId) {
+        noteId = r.id;
+        shown = null;
+      }
+      let mm = r.mm;
       let rd;
       if (md === 'chroma') {
         // どの音でも、いちばん近い音名に合わせる
         const n = Math.round(mm);
-        rd = { midi: n, cents: (mm - n) * 100, freq: p.freq, string: null };
+        rd = { midi: n, cents: (mm - n) * 100, freq: r.freq, string: null };
       } else {
-        let str = null;
-        if (md === 'pick' && tg) {
+        let str = aim;
+        if (aim) {
           // 選んだ弦だけを狙う。1オクターブずれて聞こえた(倍音)ときは折り返す
-          str = SS.find((s) => s.n === tg);
-          while (mm - str.midi > 7) mm -= 12;
-          while (str.midi - mm > 7) mm += 12;
+          while (mm - aim.midi > 7) mm -= 12;
+          while (aim.midi - mm > 7) mm += 12;
         } else {
-          // どの弦かを自動で決める: 合わせている途中の弦は、音がなめらかにつながる限りその弦のまま
-          // (大きくずれた弦を巻き上げていく途中で、となりの弦と取り違えないように)
-          if (cur) {
-            const t = SS.find((s) => s.n === cur.n);
-            // 低い弦の倍音(1オクターブ上)を拾ったときは折り返す
-            if (t && Math.abs(Math.abs(mm - t.midi) - 12) < 1.2) mm -= Math.sign(mm - t.midi) * 12;
-            if (t && Math.abs(mm - cur.mm) < 1 && Math.abs(mm - t.midi) < 5) str = t;
-          }
-          if (!str) str = SS.reduce((a, b) => (Math.abs(b.midi - mm) < Math.abs(a.midi - mm) ? b : a));
+          str = whichString(SS, mm, { done: D, cur });
           cur = { n: str.n, mm };
         }
-        rd = { midi: str.midi, cents: (mm - str.midi) * 100, freq: p.freq, string: str.n };
+        rd = { midi: str.midi, cents: (mm - str.midi) * 100, freq: r.freq, string: str.n };
       }
       // 目盛りの動き: 大きく動いたときはすぐ、近くでは少しならして、ぶるぶる震えないように
       const raw = rd.cents;
-      shown = shown == null || Math.abs(raw - shown) > 12 ? raw : shown + (raw - shown) * 0.55;
-      rd.cents = Math.round(shown);
+      shown = shown == null || Math.abs(raw - shown) > 12 ? raw : shown + (raw - shown) * 0.4;
+      rd.cents = Math.round(shown * 10) / 10;
       rd.pc = ((rd.midi % 12) + 12) % 12;
-      if (rd.string == null) setReading(rd);
       pushTrace(now, Math.max(-50, Math.min(50, shown)));
-      if (rd.string == null) return;
-      setLast((x) => (x[rd.string] === rd.cents ? x : { ...x, [rd.string]: rd.cents }));
-      const D = doneRef.current;
-      // 合っているかは、ならす前の値(直近の中央値)で決める(ならした値は遅れて追いつくので、OK が遅くなる)
-      const judge = Math.abs(raw);
-      const inTune = judge <= (okShown && okString === rd.string ? IN_TUNE_OUT : IN_TUNE);
-      if (okString !== rd.string) {
-        okString = rd.string;
-        okAcc = 0;
-      }
-      if (inTune) {
-        okShown = true;
-        if (judge <= IN_TUNE) okAcc += dt;
-        if (okAcc >= DONE_MS && !D.has(rd.string)) {
-          D.add(rd.string);
-          doneRef.current = new Set(D);
-          setDone(new Set(D));
-          const all = D.size === SS.length;
-          chime(all, ctx);
-          try {
-            navigator.vibrate?.(all ? [30, 60, 30] : 25);
-          } catch {}
-          setFlash({ n: rd.string, name: SS.find((x) => x.n === rd.string)?.name || '', all });
-          clearTimeout(flashT.current);
-          flashT.current = setTimeout(() => setFlash(null), all ? 2200 : 1100);
-          quietUntil = now + (all ? 900 : 500);
-          hist.length = 0;
-          // 「弦を選ぶ」のときは、まだの弦へ自動で進む(6弦 → 1弦の順)
-          if (cfg.current.mode === 'pick') {
-            const next = SS.find((x) => !D.has(x.n));
-            setTarget(next ? next.n : null);
-          }
-        }
-      } else {
-        okShown = false;
-        // 少しはみ出しただけ(10セント以内)なら、ためた分は半分残す。大きく外れたら0から
-        okAcc = judge <= 10 ? okAcc * 0.5 : 0;
-        // 合わせたあとで大きくずれたら、印を外す
-        if (judge > 15 && D.has(rd.string)) {
-          D.delete(rd.string);
-          doneRef.current = new Set(D);
-          setDone(new Set(D));
+      if (rd.string == null) return setReading(rd);
+      // 合っているかは、ならす前の値で決める(ならした値は遅れて追いつくので、OK が遅くなる)
+      const v = judge.step(rd.string, raw, { slope: r.slope, age: r.age, dt, doubt: r.doubt });
+      rd.ok = v.ok;
+      rd.mixed = v.ok && r.doubt && r.age > 900; // 太い弦の響きと混ざっていて、どちらの弦か言い切れない
+      if (v.done && !D.has(rd.string)) {
+        // 一度OKになった弦は、これで完了。あとからほかの弦を合わせて少しずれても、印は外さない
+        const next = new Set(D).add(rd.string);
+        doneRef.current = next;
+        setDone(next);
+        const all = next.size === SS.length;
+        chime(all, ctx);
+        try {
+          navigator.vibrate?.(all ? [30, 60, 30] : 25);
+        } catch {}
+        setFlash({ n: rd.string, name: SS.find((x) => x.n === rd.string)?.name || '', all });
+        clearTimeout(flashT.current);
+        flashT.current = setTimeout(() => setFlash(null), all ? 2200 : 1100);
+        quietUntil = now + (all ? 900 : 500);
+        // 「弦を選ぶ」のときは、まだの弦へ自動で進む(6弦 → 1弦の順)
+        if (cfg.current.mode === 'pick') {
+          const nx = SS.find((x) => !next.has(x.n));
+          setTarget(nx ? nx.n : null);
         }
       }
-      rd.ok = okShown;
       setReading(rd);
     }, TICK);
   };
@@ -567,6 +539,8 @@ function Tuner() {
   const cents = reading ? reading.cents : 0;
   const ok = !!reading && (reading.string != null ? !!reading.ok : Math.abs(cents) <= IN_TUNE);
   const abs = Math.abs(cents);
+  const absText = centsText(abs).slice(1);
+  const rest = STRINGS.filter((s) => !done.has(s.n));
   const allDone = done.size === STRINGS.length;
   const active = reading?.string ?? (mode === 'pick' ? target : null);
   const tgt = STRINGS.find((s) => s.n === active);
@@ -583,17 +557,23 @@ function Tuner() {
             ? target
               ? `${target}弦（${tgt?.name}）を鳴らしてください`
               : '合わせる弦を、下の糸巻きから選んでください'
-            : '弦を1本ずつ鳴らしてください'
+            : done.size
+              ? `あと ${rest.map((s) => `${s.n}弦`).join('・')}`
+              : '弦を1本ずつ鳴らしてください'
         : ''
+    : reading.string && done.has(reading.string)
+      ? ok
+        ? `${reading.string}弦は合っています`
+        : `${reading.string}弦は合わせ済みです（いまは ${centsText(cents)} セント）`
     : ok
-      ? reading.string && done.has(reading.string)
-        ? `ぴったり！ ${reading.string}弦 OK`
+      ? reading.mixed
+        ? 'ほかの弦を手で止めて、もう一度鳴らしてください'
         : 'ぴったり！ あと少しそのまま…'
       : mode === 'chroma'
-        ? `${cents < 0 ? '低い' : '高い'}（${abs} セント）`
+        ? `${cents < 0 ? '低い' : '高い'}（${absText} セント）`
         : abs > 50
           ? `かなり${cents < 0 ? '低い' : '高い'}（半音 ${(abs / 100).toFixed(1)} 個ぶん）… ペグを${cents < 0 ? '巻いて上げる' : 'ゆるめて下げる'}`
-          : `少し${cents < 0 ? '低い' : '高い'}（あと ${abs} セント）… ペグを少し${cents < 0 ? '巻く' : 'ゆるめる'}`;
+          : `少し${cents < 0 ? '低い' : '高い'}（あと ${absText} セント）… ペグを少し${cents < 0 ? '巻く' : 'ゆるめる'}`;
 
   const help =
     status === 'denied'
@@ -608,12 +588,12 @@ function Tuner() {
             ? '音を測る準備のため、一度だけタップしてください。'
             : '';
 
-  // 目盛りの上の丸の位置(±50セントを左右いっぱいに)
-  const x = reading ? 50 + Math.max(-50, Math.min(50, cents)) : 50;
+  // 目盛りの上の丸の位置(±50セントを左右いっぱいに。真ん中の近くほど細かく)
+  const x = reading ? posOf(cents) : 50;
   const noteName = reading ? (mode !== 'chroma' && tgt ? tgt.name : NOTE[reading.pc]) : mode === 'pick' && tgt ? tgt.name : '–';
   const now = performance.now();
 
-  return html`<div className=${cx('tuner', ok && 'is-ok', reading && 'is-live')}>
+  return html`<div className=${cx('tuner', ok && 'is-ok', reading && 'is-live', reading && done.has(reading.string) && 'is-settled')}>
     <div className="tn-top">
       <button className="tn-tuning" onClick=${() => setShowTunings(!showTunings)} aria-expanded=${showTunings}>
         <span><b>${tuning.name}</b><small>${tuning.sub}</small></span>
@@ -641,8 +621,8 @@ function Tuner() {
 
     <div className="tn-meter" aria-hidden="true">
       <div className="tn-scale">
-        <span className="tn-zone"></span>
-        ${[-50, -40, -30, -20, -10, 0, 10, 20, 30, 40, 50].map((c) => html`<i key=${c} className=${cx('tn-tick', c % 50 === 0 && 'is-big', c === 0 && 'is-zero')} style=${{ left: `${50 + c}%` }}></i>`)}
+        <span className="tn-zone" style=${{ left: `${posOf(-IN_TUNE)}%`, width: `${posOf(IN_TUNE) - posOf(-IN_TUNE)}%` }}></span>
+        ${[-50, -30, -20, -10, -5, 0, 5, 10, 20, 30, 50].map((c) => html`<i key=${c} className=${cx('tn-tick', c % 50 === 0 && 'is-big', c === 0 && 'is-zero')} style=${{ left: `${posOf(c)}%` }}></i>`)}
         <div className="tn-bubble" style=${{ left: `${x}%` }}>
           <b>${noteName}</b>
         </div>
@@ -655,11 +635,11 @@ function Tuner() {
     </div>
 
     <div className="tn-readout">
-      <div className=${cx('tn-cents', reading && !ok && (abs > 50 ? 'is-far' : 'is-near'))}>
-        ${reading ? html`<b>${ok ? '✓' : signed(cents)}</b>${ok ? '' : ' セント'}` : html`<b> </b>`}
+      <div className=${cx('tn-cents', reading && !ok && !done.has(reading.string) && (abs > 50 ? 'is-far' : 'is-near'))}>
+        ${reading ? html`<b>${ok ? '✓' : centsText(cents)}</b>${ok ? '' : ' セント'}` : html`<b> </b>`}
       </div>
       <div className="tn-sub">${reading ? `${DO[reading.pc]}${reading.string ? ` ・ ${reading.string}弦` : ''} ・ ${reading.freq.toFixed(1)} Hz` : on ? '聞いています…' : ' '}</div>
-      ${reading && !ok && mode !== 'chroma' ? html`<div className=${cx('tn-turn', cents < 0 ? 'is-up' : 'is-down')}>${cents < 0 ? '↑ 巻いて上げる' : '↓ ゆるめて下げる'}</div>` : null}
+      ${reading && !ok && mode !== 'chroma' && !done.has(reading.string) ? html`<div className=${cx('tn-turn', cents < 0 ? 'is-up' : 'is-down')}>${cents < 0 ? '↑ 巻いて上げる' : '↓ ゆるめて下げる'}</div>` : null}
     </div>
     <p className=${cx('tuner-guide', ok && 'is-ok')} aria-live="polite">${guide || ' '}</p>
     ${flash
@@ -670,11 +650,12 @@ function Tuner() {
       : null}
     ${mode === 'chroma'
       ? null
-      : html`<div className="tn-done-row" aria-label=${`合わせ終わった弦 ${done.size} / 6`}>
+      : html`<div className="tn-rest" role="group" aria-label=${allDone ? '6本ぜんぶ合わせ終わりました' : `残りの弦 ${rest.map((s) => `${s.n}弦`).join('、')}`}>
+          ${allDone
+            ? html`<button className="btn btn-ghost btn-sm" onClick=${resetDone}>もう一周たしかめる</button>`
+            : html`<span className="tn-rest-label">あと ${rest.length} 本</span>`}
           ${STRINGS.map(
-            (s) => html`<span key=${s.n} className=${cx('tn-done-dot', done.has(s.n) && 'is-done', active === s.n && 'is-hit')} title=${`${s.n}弦 ${s.name}${done.has(s.n) ? '（OK）' : ''}`}>
-              <i>${done.has(s.n) ? '✓' : s.n}</i><small>${s.name}</small>
-            </span>`,
+            (s) => html`<span key=${s.n} aria-hidden="true" className=${cx('tn-rest-chip', done.has(s.n) && 'is-gone', active === s.n && 'is-hit')}><b>${s.name}</b><small>${s.n}弦</small></span>`,
           )}
         </div>`}
 
@@ -689,7 +670,7 @@ function Tuner() {
 
     ${mode === 'chroma'
       ? null
-      : html`<${Headstock} strings=${STRINGS} active=${active} ok=${ok} done=${done} last=${last} target=${mode === 'pick' ? target : null} onPick=${pickString} />`}
+      : html`<${Headstock} strings=${STRINGS} active=${active} ok=${ok} done=${done} cents=${reading ? centsText(cents) : ''} target=${mode === 'pick' ? target : null} onPick=${pickString} />`}
 
     ${on
       ? html`<div className="tn-bottom">
@@ -697,11 +678,11 @@ function Tuner() {
             <${Icon} name="mic" size=${14} />
             <span className="tuner-level-bar"><i style=${{ transform: `scaleX(${level})` }}></i></span>
           </span>
-          ${mode === 'chroma'
+          ${mode === 'chroma' || allDone
             ? null
-            : html`<span className=${cx('tuner-progress', allDone && 'is-all')}>
-                <span>${allDone ? 'ぜんぶ合いました！' : `${done.size} / 6`}</span>
-                ${done.size ? html`<button className="link-btn" onClick=${resetDone}>やり直す</button>` : null}
+            : html`<span className="tuner-progress">
+                <span>${done.size} / 6</span>
+                ${done.size ? html`<button className="link-btn" onClick=${resetDone}>はじめから</button>` : null}
               </span>`}
         </div>`
       : null}
@@ -725,7 +706,7 @@ function tracePath(trace, now) {
       prev = null;
       continue;
     }
-    const x = (50 + q.c).toFixed(1);
+    const x = posOf(q.c).toFixed(1);
     const y = (((now - q.t) / TRACE_MS) * 40).toFixed(1);
     d += `${prev == null || Math.abs(q.c - prev) > 15 ? 'M' : 'L'}${x} ${y} `;
     prev = q.c;
@@ -734,7 +715,7 @@ function tracePath(trace, now) {
 }
 
 // ギターのヘッド(糸巻き 3+3)。左に 4・5・6弦、右に 3・2・1弦(上から)。弦はナットへ向かって集まる
-function Headstock({ strings, active, ok, done, last, target, onPick }) {
+function Headstock({ strings, active, ok, done, cents, target, onPick }) {
   const left = [4, 5, 6].map((n) => strings.find((s) => s.n === n));
   const right = [3, 2, 1].map((n) => strings.find((s) => s.n === n));
   // 糸巻きの軸の位置(絵の中の x, y)とナットでの位置
@@ -753,7 +734,7 @@ function Headstock({ strings, active, ok, done, last, target, onPick }) {
       aria-label=${`${s.n}弦 ${s.name} の見本の音${done.has(s.n) ? '（合わせ済み）' : ''}`}
     >
       <b>${s.name}</b>
-      <small>${done.has(s.n) ? '✓' : last[s.n] != null && on ? signed(last[s.n]) : `${s.n}弦`}</small>
+      <small>${done.has(s.n) ? '✓' : on && cents ? cents : `${s.n}弦`}</small>
     </button>`;
   };
   return html`<div className="tn-head">
